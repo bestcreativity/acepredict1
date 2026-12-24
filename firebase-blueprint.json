@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated trader root record guarding user-scoped subcollections.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning this workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    },
+    "BookedTradeRecord": {
+      "title": "BookedTradeRecord",
+      "description": "Persistent multi-exchange booking record kept for 1+ year until explicitly deleted by the user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique booking record identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "pageKey": {
+          "type": "string",
+          "enum": [
+            "tipstar",
+            "soccertipsters",
+            "dropping-odds",
+            "surebet",
+            "back-to-lay",
+            "live-trading",
+            "fixed-trade",
+            "confluence",
+            "safe-compounder",
+            "high-odds-alpha",
+            "value-edge",
+            "fast-settle",
+            "ht-ft",
+            "correct-score",
+            "combo-edge",
+            "corners-cards",
+            "bankroll-ledger",
+            "virtual-desk"
+          ],
+          "description": "Originating ACE TRADING workspace page."
+        },
+        "pageLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Human-readable page label."
+        },
+        "sourceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Booking workflow label such as VIP Best 5 or Book Both Sides."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "description": "Primary fixture or multi-leg ticket title."
+        },
+        "stakeNgn": {
+          "type": "number",
+          "description": "Total stake amount in NGN."
+        },
+        "totalOddsLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Combined odds summary across booked exchanges."
+        },
+        "codesSummary": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Compact summary of exchange share codes."
+        },
+        "tickets": {
+          "type": "array",
+          "description": "Bounded array (1..4) of exchange booking tickets with matched legs and @ odds."
+        },
+        "bookedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "Client-display ISO-8601 booking date timestamp."
+        },
+        "bookedAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds for chronological sorting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "pageKey",
+        "pageLabel",
+        "sourceLabel",
+        "title",
+        "stakeNgn",
+        "totalOddsLabel",
+        "codesSummary",
+        "tickets",
+        "bookedAtIso",
+        "bookedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TradeSettlement": {
+      "title": "TradeSettlement",
+      "description": "Settlement status, realized return, and closing line value record for a booked trade.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Trade settlement ID matching booked trade ID."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced booked trade ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "won", "lost", "void"],
+          "description": "Trade settlement outcome."
+        },
+        "payoutNgn": {
+          "type": "number",
+          "description": "Realized gross return in NGN."
+        },
+        "closingOdds": {
+          "type": "number",
+          "description": "Optional closing line odds for CLV tracking."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional settlement note or final score."
+        },
+        "settledAtMs": {
+          "type": "number",
+          "description": "Settlement epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "tradeId",
+        "status",
+        "payoutNgn",
+        "closingOdds",
+        "note",
+        "settledAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User workspace root document for ownership verification."
+    },
+    "/users/{userId}/bookedTrades/{tradeId}": {
+      "schema": { "$ref": "#/entities/BookedTradeRecord" },
+      "description": "Booked trade history records owned by the user, retained permanently until explicitly deleted."
+    },
+    "/users/{userId}/tradeSettlements/{tradeId}": {
+      "schema": { "$ref": "#/entities/TradeSettlement" },
+      "description": "Trade settlement outcomes and CLV records owned by the user."
+    }
+  }
+}

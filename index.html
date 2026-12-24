@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b0e11" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ACE TRADING" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <meta
+      name="description"
+      content="Live virtual football labs with persistent HT/FT history, fair Win/Loss probabilities, and kickoff countdowns."
+    />
+    <meta property="og:title" content="ACE TRADING — Live Labs" />
+    <meta
+      property="og:description"
+      content="Live virtual football labs with persistent HT/FT history, fair Win/Loss probabilities, and kickoff countdowns."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
+    />
+    <style>
+      html,
+      body,
+      #root {
+        min-height: 100%;
+        margin: 0;
+        background: #0b0e11;
+        color: #eaecef;
+        font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+      }
+      @keyframes ace-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .ace-boot {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 24px;
+        text-align: center;
+      }
+      .ace-boot-ring {
+        width: 28px;
+        height: 28px;
+        border: 3px solid #2b3139;
+        border-top-color: #f0b90b;
+        border-radius: 9999px;
+        animation: ace-spin 0.8s linear infinite;
+      }
+      .ace-boot-btn {
+        display: none;
+        margin-top: 6px;
+        background: #f0b90b;
+        color: #0b0e11;
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 18px;
+        font-weight: 700;
+        font-size: 13px;
+        cursor: pointer;
+      }
+    </style>
+    <title>ACE TRADING — Live Labs</title>
+    <script>
+      (function () {
+        var GUARD_KEY = "ace_boot_recover_v1";
+        function clearStaleAndReload() {
+          try {
+            if (sessionStorage.getItem(GUARD_KEY) === "1") return;
+            sessionStorage.setItem(GUARD_KEY, "1");
+          } catch (e) {}
+          var tasks = [];
+          if ("serviceWorker" in navigator) {
+            tasks.push(
+              navigator.serviceWorker
+                .getRegistrations()
+                .then(function (regs) {
+                  return Promise.all(
+                    regs.map(function (r) {
+                      var url = (r.active && r.active.scriptURL) || "";
+                      if (url.indexOf("pwa-sw.js") !== -1 || url.indexOf("dev-sw") !== -1) {
+                        return r.unregister();
+                      }
+                      return Promise.resolve();
+                    })
+                  );
+                })
+                .catch(function () {})
+            );
+          }
+          if ("caches" in window) {
+            tasks.push(
+              caches
+                .keys()
+                .then(function (keys) {
+                  return Promise.all(
+                    keys
+                      .filter(function (k) {
+                        return k.indexOf("workbox") !== -1 || k.indexOf("google-fonts") === -1;
+                      })
+                      .map(function (k) {
+                        return caches.delete(k);
+                      })
+                  );
+                })
+                .catch(function () {})
+            );
+          }
+          Promise.all(tasks).finally(function () {
+            window.location.reload();
+          });
+        }
+        window.addEventListener("vite:preloadError", function () {
+          clearStaleAndReload();
+        });
+        window.addEventListener(
+          "error",
+          function (ev) {
+            var target = ev && ev.target;
+            if (target && target.tagName === "SCRIPT" && target.src) {
+              if (target.src.indexOf(window.location.origin) === 0) {
+                clearStaleAndReload();
+              }
+            }
+          },
+          true
+        );
+        window.setTimeout(function () {
+          var btn = document.getElementById("ace-boot-retry");
+          var txt = document.getElementById("ace-boot-text");
+          if (btn && document.getElementById("ace-boot-shell")) {
+            if (txt) txt.textContent = "Taking longer than usual to open.";
+            btn.style.display = "inline-block";
+            btn.onclick = function () {
+              try {
+                sessionStorage.removeItem(GUARD_KEY);
+              } catch (e) {}
+              clearStaleAndReload();
+            };
+          }
+        }, 10000);
+        window.__aceClearBootGuard = function () {
+          try {
+            sessionStorage.removeItem(GUARD_KEY);
+          } catch (e) {}
+        };
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <div id="ace-boot-shell" class="ace-boot">
+        <div class="ace-boot-ring" aria-hidden="true"></div>
+        <div id="ace-boot-text" style="font-size: 13px; color: #848e9c;">
+          Opening ACE TRADING…
+        </div>
+        <button id="ace-boot-retry" type="button" class="ace-boot-btn">
+          Tap to Reload
+        </button>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

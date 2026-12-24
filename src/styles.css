@@ -1,0 +1,200 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-neon: var(--neon);
+  --color-neon-foreground: var(--neon-foreground);
+  --color-surface: var(--surface);
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --radius: 0.375rem;
+  /* Crypto Exchange Terminal Obsidian Palette */
+  --background: #0b0e11;
+  --foreground: #eaecef;
+  --surface: #161a1e;
+  --card: #161a1e;
+  --card-foreground: #eaecef;
+  --popover: #1e2329;
+  --popover-foreground: #eaecef;
+  --primary: #0ecb81;
+  --primary-foreground: #0b0e11;
+  --gold: #f0b90b;
+  --gold-foreground: #0b0e11;
+  --neon: #0ecb81;
+  --neon-foreground: #0b0e11;
+  --secondary: #1e2329;
+  --secondary-foreground: #eaecef;
+  --muted: #1e2329;
+  --muted-foreground: #848e9c;
+  --accent: #2b3139;
+  --accent-foreground: #eaecef;
+  --destructive: #f6465d;
+  --destructive-foreground: #eaecef;
+  --border: #2b3139;
+  --input: #2b3139;
+  --ring: #f0b90b;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    letter-spacing: 0.008em;
+    margin: 0;
+    min-width: 320px;
+    min-height: 100dvh;
+    overflow-x: clip;
+    overscroll-behavior-y: none;
+    padding-top: env(safe-area-inset-top);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  img,
+  video,
+  iframe {
+    max-width: 100%;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-opening-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1.35rem;
+  overflow: hidden;
+  padding: max(1.5rem, env(safe-area-inset-top)) 1.5rem
+    max(1.5rem, env(safe-area-inset-bottom));
+  background: #0b0f14;
+  opacity: 1;
+  transition: opacity 300ms ease;
+}
+
+.app-opening-splash--closing {
+  opacity: 0;
+}
+
+.app-opening-splash__icon {
+  position: relative;
+  width: min(72vw, 21rem);
+  height: auto;
+  border-radius: 22%;
+  animation: app-splash-icon 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.app-opening-splash__message {
+  position: relative;
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  color: #e5b842;
+  font-family: var(--font-display);
+  font-size: clamp(1rem, 4.5vw, 1.5rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.app-opening-splash__message span {
+  opacity: 0;
+  transform: translateY(0.8rem);
+  animation: app-splash-message 500ms ease-out forwards;
+}
+
+.app-opening-splash__message span:first-child {
+  animation-delay: 420ms;
+}
+
+.app-opening-splash__message span:last-child {
+  color: #22c55e;
+  animation-delay: 690ms;
+}
+
+@keyframes app-splash-icon {
+  from {
+    opacity: 0;
+    transform: scale(0.74) rotate(-3deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes app-splash-message {
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-opening-splash__icon,
+  .app-opening-splash__message span {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

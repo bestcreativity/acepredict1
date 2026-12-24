@@ -1,0 +1,269 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPageKey(key) {
+      return key in [
+        'tipstar',
+        'soccertipsters',
+        'dropping-odds',
+        'surebet',
+        'back-to-lay',
+        'live-trading',
+        'fixed-trade',
+        'confluence',
+        'safe-compounder',
+        'high-odds-alpha',
+        'value-edge',
+        'fast-settle',
+        'ht-ft',
+        'correct-score',
+        'combo-edge',
+        'corners-cards',
+        'bankroll-ledger',
+        'virtual-desk'
+      ];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicketItem(t) {
+      return t is map
+        && t.keys().hasAll([
+          'bookmaker',
+          'exchangeSymbol',
+          'status',
+          'shareCode',
+          'shareUrl',
+          'totalOdds',
+          'stakeNgn',
+          'legsCount',
+          'legs'
+        ])
+        && t.keys().hasOnly([
+          'bookmaker',
+          'exchangeSymbol',
+          'status',
+          'shareCode',
+          'shareUrl',
+          'totalOdds',
+          'stakeNgn',
+          'legsCount',
+          'legs'
+        ])
+        && t.bookmaker is string && t.bookmaker.size() >= 1 && t.bookmaker.size() <= 24
+        && t.exchangeSymbol is string && t.exchangeSymbol.size() >= 1 && t.exchangeSymbol.size() <= 4
+        && t.status is string && t.status.size() >= 1 && t.status.size() <= 24
+        && t.shareCode is string && t.shareCode.size() <= 64
+        && t.shareUrl is string && t.shareUrl.size() <= 512
+        && t.totalOdds is string && t.totalOdds.size() >= 1 && t.totalOdds.size() <= 24
+        && t.stakeNgn is number && t.stakeNgn >= 0 && t.stakeNgn <= 100000000
+        && t.legsCount is number && t.legsCount >= 0 && t.legsCount <= 30
+        && t.legs is list && t.legs.size() <= 30;
+    }
+
+    function isValidBookedTrade(data, userId, tradeId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'pageKey',
+          'pageLabel',
+          'sourceLabel',
+          'title',
+          'stakeNgn',
+          'totalOddsLabel',
+          'codesSummary',
+          'tickets',
+          'bookedAtIso',
+          'bookedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'pageKey',
+          'pageLabel',
+          'sourceLabel',
+          'title',
+          'stakeNgn',
+          'totalOddsLabel',
+          'codesSummary',
+          'tickets',
+          'bookedAtIso',
+          'bookedAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == tradeId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidPageKey(data.pageKey)
+        && data.pageLabel is string && data.pageLabel.size() >= 1 && data.pageLabel.size() <= 40
+        && data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 120
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.stakeNgn is number && data.stakeNgn > 0 && data.stakeNgn <= 100000000
+        && data.totalOddsLabel is string && data.totalOddsLabel.size() >= 1 && data.totalOddsLabel.size() <= 64
+        && data.codesSummary is string && data.codesSummary.size() <= 240
+        && data.tickets is list
+        && data.tickets.size() >= 1
+        && data.tickets.size() <= 4
+        && isValidTicketItem(data.tickets[0])
+        && data.bookedAtIso is string && data.bookedAtIso.size() >= 10 && data.bookedAtIso.size() <= 40
+        && data.bookedAtMs is number && data.bookedAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeSettlement(data, userId, tradeId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'tradeId',
+          'status',
+          'payoutNgn',
+          'closingOdds',
+          'note',
+          'settledAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'tradeId',
+          'status',
+          'payoutNgn',
+          'closingOdds',
+          'note',
+          'settledAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == tradeId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidId(data.tradeId)
+        && data.tradeId == tradeId
+        && data.status in ['pending', 'won', 'lost', 'void']
+        && data.payoutNgn is number && data.payoutNgn >= 0 && data.payoutNgn <= 1000000000
+        && data.closingOdds is number && data.closingOdds >= 0 && data.closingOdds <= 10000
+        && data.note is string && data.note.size() <= 200
+        && data.settledAtMs is number && data.settledAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt']);
+      allow delete: if false;
+
+      match /bookedTrades/{tradeId} {
+        allow get: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && isValidBookedTrade(incoming(), userId, tradeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+      }
+
+      match /tradeSettlements/{tradeId} {
+        allow get: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && isValidTradeSettlement(incoming(), userId, tradeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && isValidTradeSettlement(incoming(), userId, tradeId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().tradeId == existing().tradeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'payoutNgn', 'closingOdds', 'note', 'settledAtMs', 'updatedAt']);
+
+        allow delete: if isValidId(userId)
+          && isValidId(tradeId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+      }
+    }
+  }
+}
