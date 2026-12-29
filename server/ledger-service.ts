@@ -1,5 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
+import {
+  isRemoteKvConfigured,
+  readDataFileTextSync,
+  remoteKvGetJson,
+  remoteKvSetJson,
+  writeDataAtomicSync,
+} from "./runtime-storage.ts";
 import type { BookedTradeRecord } from "./booked-history-store.ts";
 import { fetchDailyMatches } from "./matches-service.ts";
 import type { DailyMatch } from "./prediction-engine.ts";
@@ -17,19 +22,20 @@ export interface TradeSettlementRecord {
   settledAtMs: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
-const SETTLEMENTS_FILE = path.join(DATA_DIR, "trade-settlements.json");
+const SETTLEMENTS_FILE_NAME = "trade-settlements.json";
+const KV_KEY = "acepredict:ledger:v1";
 
 let loaded = false;
+let remoteHydrated = false;
+let remoteHydrateInFlight: Promise<void> | null = null;
 const settlementsMap = new Map<string, TradeSettlementRecord>();
 
 function ensureLoaded(): void {
   if (loaded) return;
   loaded = true;
   try {
-    if (!fs.existsSync(SETTLEMENTS_FILE)) return;
-    const raw = fs.readFileSync(SETTLEMENTS_FILE, "utf8");
-    if (!raw.trim()) return;
+    const raw = readDataFileTextSync(SETTLEMENTS_FILE_NAME);
+    if (!raw) return;
     const parsed = JSON.parse(raw) as { records?: TradeSettlementRecord[] };
     if (Array.isArray(parsed.records)) {
       for (const rec of parsed.records) {
@@ -43,21 +49,62 @@ function ensureLoaded(): void {
   }
 }
 
+export async function hydrateLedgerStore(forceRemote = false): Promise<void> {
+  ensureLoaded();
+  if (!isRemoteKvConfigured()) return;
+  if (remoteHydrated && !forceRemote) return;
+  if (remoteHydrateInFlight && !forceRemote) {
+    await remoteHydrateInFlight;
+    return;
+  }
+  let task: Promise<void> | null = null;
+  task = (async () => {
+    try {
+      const remote = await remoteKvGetJson<{ records?: TradeSettlementRecord[] }>(KV_KEY);
+      if (Array.isArray(remote?.records)) {
+        for (const rec of remote.records) {
+          if (rec && typeof rec.tradeId === "string" && rec.tradeId && !settlementsMap.has(rec.tradeId)) {
+            settlementsMap.set(rec.tradeId, rec);
+          }
+        }
+      }
+      remoteHydrated = true;
+    } catch (err) {
+      console.warn("[Ledger] Failed remote KV hydration:", err);
+    } finally {
+      if (remoteHydrateInFlight === task) remoteHydrateInFlight = null;
+    }
+  })();
+  remoteHydrateInFlight = task;
+  await task;
+}
+
+let pendingRemoteWrite: Promise<void> | null = null;
+
 function flushToDisk(): void {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
     const records = Array.from(settlementsMap.values()).sort(
       (a, b) => b.settledAtMs - a.settledAtMs,
     );
-    fs.writeFileSync(
-      SETTLEMENTS_FILE,
-      JSON.stringify({ updatedAt: new Date().toISOString(), records }, null, 2),
-      "utf8",
-    );
+    const payload = { updatedAt: new Date().toISOString(), records };
+    writeDataAtomicSync(SETTLEMENTS_FILE_NAME, JSON.stringify(payload, null, 2));
+    if (isRemoteKvConfigured()) {
+      const task = remoteKvSetJson(KV_KEY, payload)
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          if (pendingRemoteWrite === task) pendingRemoteWrite = null;
+        });
+      pendingRemoteWrite = task;
+    }
   } catch (err) {
     console.warn("[Ledger] Could not write trade-settlements.json:", err);
+  }
+}
+
+export async function awaitLedgerFlush(): Promise<void> {
+  if (pendingRemoteWrite) {
+    await pendingRemoteWrite;
   }
 }
 

@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readDataFileTextSync, writeDataAtomicSync } from "./runtime-storage.ts";
 
 const BJA_BASE = "https://sports.bet9ja.com/desktop/feapi/PalimpsestLiveAjax";
 const BJA_HEADERS = {
@@ -10,7 +9,7 @@ const BJA_HEADERS = {
 
 const ESOCCER_SID = 3000186;
 const EBASKET_SID = 3000352;
-const HISTORY_FILE = path.resolve(process.cwd(), "data", "bja-history.json");
+const HISTORY_FILE = "bja-history.json";
 
 const CACHE_TTL_MS = 20_000;
 const COLLECT_INTERVAL_MS = 60_000;
@@ -542,10 +541,10 @@ function buildTopSignal(
 
 function loadHistory(): HistoryStore {
   try {
-    if (!fs.existsSync(HISTORY_FILE)) {
+    const raw = readDataFileTextSync(HISTORY_FILE);
+    if (!raw) {
       return { updatedAtIso: new Date().toISOString(), settled: [] };
     }
-    const raw = fs.readFileSync(HISTORY_FILE, "utf8");
     const parsed = JSON.parse(raw) as Partial<HistoryStore>;
     return {
       updatedAtIso:
@@ -560,13 +559,7 @@ function loadHistory(): HistoryStore {
 }
 
 function saveHistory(store: HistoryStore): void {
-  try {
-    const dir = path.dirname(HISTORY_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(store, null, 2), "utf8");
-  } catch {
-    // Non-fatal persistence failure
-  }
+  writeDataAtomicSync(HISTORY_FILE, JSON.stringify(store, null, 2));
 }
 
 function computePlayerStats(settled: BjaSettledMatch[]): BjaPlayerStat[] {

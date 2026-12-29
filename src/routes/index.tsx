@@ -4,7 +4,7 @@ import { VirtualDeskWorkspace } from "@/components/trading/VirtualDeskWorkspace"
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "VIRTUAL LAB — Live HT/FT & Pattern Desk | ACE TRADING" },
+      { title: "Pawa Lab — Live HT/FT & Pattern Desk | ACE TRADING" },
       {
         name: "description",
         content:

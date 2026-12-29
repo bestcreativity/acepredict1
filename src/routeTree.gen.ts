@@ -12,11 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as VirtualDeskRouteImport } from './routes/virtual-desk'
-import { Route as BetgramRouteImport } from './routes/betgram'
-import { Route as SpvLabRouteImport } from './routes/spv-lab'
-import { Route as SpvLab1RouteImport } from './routes/spv-lab-1'
-import { Route as Pawa2RouteImport } from './routes/pawa-2'
-import { Route as BjaLabRouteImport } from './routes/bja-lab'
 import { Route as BangLabRouteImport } from './routes/bang-lab'
 
 const IndexRoute = IndexRouteImport.update({
@@ -34,31 +29,6 @@ const VirtualDeskRoute = VirtualDeskRouteImport.update({
   path: '/virtual-desk',
   getParentRoute: () => rootRouteImport,
 } as any)
-const BetgramRoute = BetgramRouteImport.update({
-  id: '/betgram',
-  path: '/betgram',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SpvLabRoute = SpvLabRouteImport.update({
-  id: '/spv-lab',
-  path: '/spv-lab',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SpvLab1Route = SpvLab1RouteImport.update({
-  id: '/spv-lab-1',
-  path: '/spv-lab-1',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const Pawa2Route = Pawa2RouteImport.update({
-  id: '/pawa-2',
-  path: '/pawa-2',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const BjaLabRoute = BjaLabRouteImport.update({
-  id: '/bja-lab',
-  path: '/bja-lab',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const BangLabRoute = BangLabRouteImport.update({
   id: '/bang-lab',
   path: '/bang-lab',
@@ -69,22 +39,12 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/virtual-desk': typeof VirtualDeskRoute
-  '/betgram': typeof BetgramRoute
-  '/spv-lab': typeof SpvLabRoute
-  '/spv-lab-1': typeof SpvLab1Route
-  '/pawa-2': typeof Pawa2Route
-  '/bja-lab': typeof BjaLabRoute
   '/bang-lab': typeof BangLabRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/virtual-desk': typeof VirtualDeskRoute
-  '/betgram': typeof BetgramRoute
-  '/spv-lab': typeof SpvLabRoute
-  '/spv-lab-1': typeof SpvLab1Route
-  '/pawa-2': typeof Pawa2Route
-  '/bja-lab': typeof BjaLabRoute
   '/bang-lab': typeof BangLabRoute
 }
 export interface FileRoutesById {
@@ -92,58 +52,20 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
   '/virtual-desk': typeof VirtualDeskRoute
-  '/betgram': typeof BetgramRoute
-  '/spv-lab': typeof SpvLabRoute
-  '/spv-lab-1': typeof SpvLab1Route
-  '/pawa-2': typeof Pawa2Route
-  '/bja-lab': typeof BjaLabRoute
   '/bang-lab': typeof BangLabRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    | '/'
-    | '/admin'
-    | '/virtual-desk'
-    | '/betgram'
-    | '/spv-lab'
-    | '/spv-lab-1'
-    | '/pawa-2'
-    | '/bja-lab'
-    | '/bang-lab'
+  fullPaths: '/' | '/admin' | '/virtual-desk' | '/bang-lab'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/admin'
-    | '/virtual-desk'
-    | '/betgram'
-    | '/spv-lab'
-    | '/spv-lab-1'
-    | '/pawa-2'
-    | '/bja-lab'
-    | '/bang-lab'
-  id:
-    | '__root__'
-    | '/'
-    | '/admin'
-    | '/virtual-desk'
-    | '/betgram'
-    | '/spv-lab'
-    | '/spv-lab-1'
-    | '/pawa-2'
-    | '/bja-lab'
-    | '/bang-lab'
+  to: '/' | '/admin' | '/virtual-desk' | '/bang-lab'
+  id: '__root__' | '/' | '/admin' | '/virtual-desk' | '/bang-lab'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
   VirtualDeskRoute: typeof VirtualDeskRoute
-  BetgramRoute: typeof BetgramRoute
-  SpvLabRoute: typeof SpvLabRoute
-  SpvLab1Route: typeof SpvLab1Route
-  Pawa2Route: typeof Pawa2Route
-  BjaLabRoute: typeof BjaLabRoute
   BangLabRoute: typeof BangLabRoute
 }
 
@@ -170,41 +92,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VirtualDeskRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/betgram': {
-      id: '/betgram'
-      path: '/betgram'
-      fullPath: '/betgram'
-      preLoaderRoute: typeof BetgramRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/spv-lab': {
-      id: '/spv-lab'
-      path: '/spv-lab'
-      fullPath: '/spv-lab'
-      preLoaderRoute: typeof SpvLabRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/spv-lab-1': {
-      id: '/spv-lab-1'
-      path: '/spv-lab-1'
-      fullPath: '/spv-lab-1'
-      preLoaderRoute: typeof SpvLab1RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/pawa-2': {
-      id: '/pawa-2'
-      path: '/pawa-2'
-      fullPath: '/pawa-2'
-      preLoaderRoute: typeof Pawa2RouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/bja-lab': {
-      id: '/bja-lab'
-      path: '/bja-lab'
-      fullPath: '/bja-lab'
-      preLoaderRoute: typeof BjaLabRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/bang-lab': {
       id: '/bang-lab'
       path: '/bang-lab'
@@ -219,11 +106,6 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
   VirtualDeskRoute: VirtualDeskRoute,
-  BetgramRoute: BetgramRoute,
-  SpvLabRoute: SpvLabRoute,
-  SpvLab1Route: SpvLab1Route,
-  Pawa2Route: Pawa2Route,
-  BjaLabRoute: BjaLabRoute,
   BangLabRoute: BangLabRoute,
 }
 export const routeTree = rootRouteImport

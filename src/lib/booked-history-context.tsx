@@ -16,6 +16,7 @@ import {
 } from "firebase/auth";
 import {
   auth,
+  authPopupResolver,
   deleteBookedTradeFromFirestore,
   ensureUserProfileDoc,
   googleProvider,
@@ -129,14 +130,23 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
 
   // 2. Listen to Firebase Auth readiness
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (!nextUser) {
+    const unsub = onAuthStateChanged(
+      auth,
+      (nextUser) => {
+        setUser(nextUser);
+        setAuthReady(true);
+        if (!nextUser) {
+          setCloudRecords([]);
+          syncedUidRef.current = null;
+        }
+      },
+      () => {
+        // Keep local/server history working even if cloud auth cannot be reached
+        setAuthReady(true);
         setCloudRecords([]);
         syncedUidRef.current = null;
-      }
-    });
+      },
+    );
     return unsub;
   }, []);
 
@@ -268,14 +278,28 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
     setSyncingAuth(true);
     setCloudError(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider, authPopupResolver);
       if (cred.user?.uid) {
         await ensureUserProfileDoc(cred.user.uid);
       }
     } catch (err) {
-      setCloudError(
-        err instanceof Error ? err.message : "Google sign-in was cancelled or blocked.",
-      );
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+      if (code === "auth/network-request-failed") {
+        setCloudError(
+          "Could not reach Google sign-in right now. Check your internet connection or VPN and try again.",
+        );
+      } else if (code === "auth/popup-blocked") {
+        setCloudError("Pop-up blocked by browser. Allow pop-ups for this site and try again.");
+      } else if (code === "auth/popup-closed-by-user") {
+        setCloudError(null);
+      } else {
+        setCloudError(
+          err instanceof Error ? err.message : "Google sign-in was cancelled or blocked.",
+        );
+      }
     } finally {
       setSyncingAuth(false);
     }

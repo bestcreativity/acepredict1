@@ -1,8 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readDataFileTextSync, writeDataAtomicSync } from "./runtime-storage.ts";
 import type {
+  FullOddsTwinPick,
   HtFtCode,
   PreMatchPatternId,
+  TttMethodId,
   VirtualPreMatchPattern,
   VirtualPreMatchTraits,
   VirtualPoissonModel,
@@ -11,7 +12,7 @@ import type {
 
 export const SPORTY_BASE = "https://www.sportybet.com/api/ng";
 const VFOOTBALL_SPORT_ID = "sr:sport:202120001";
-const HISTORY_FILE = path.resolve(process.cwd(), "data", "spv-virtual-history.json");
+const HISTORY_FILE = "spv-virtual-history.json";
 
 export const SPORTY_HEADERS = {
   "User-Agent":
@@ -55,7 +56,14 @@ export interface SpvSettledMatch {
   over25: boolean;
   btts: boolean;
   preOdds1X2?: { home: number; draw: number; away: number } | null;
+  preOddsDc?: { dc1X: number; dcX2: number; dc12: number } | null;
+  preOddsO15?: { over: number; under: number } | null;
   preOddsOu25?: { over: number; under: number } | null;
+  preOddsO35?: { over: number; under: number } | null;
+  preOddsBtts?: { yes: number; no: number } | null;
+  preOddsHtFt?: Partial<Record<HtFtCode, number>> | null;
+  fullOddsBest100?: FullOddsTwinPick | null;
+  tttPicks?: Partial<Record<TttMethodId, FullOddsTwinPick>> | null;
   finalConfirmed: boolean;
 }
 
@@ -246,8 +254,9 @@ function ensureStoreLoaded() {
   if (storeLoaded) return;
   storeLoaded = true;
   try {
-    if (fs.existsSync(HISTORY_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8")) as Partial<SpvStoreData>;
+    const text = readDataFileTextSync(HISTORY_FILE);
+    if (text) {
+      const raw = JSON.parse(text) as Partial<SpvStoreData>;
       store = {
         settled: raw.settled && typeof raw.settled === "object" ? raw.settled : {},
         snapshots: raw.snapshots && typeof raw.snapshots === "object" ? raw.snapshots : {},
@@ -261,8 +270,6 @@ function ensureStoreLoaded() {
 
 function persistStore() {
   try {
-    const dir = path.dirname(HISTORY_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     // Keep snapshots trimmed to last 600 fixtures and settled capped at 12,000
     const settledArr = Object.values(store.settled)
       .sort((a, b) => b.estimateStartTime - a.estimateStartTime)
@@ -281,7 +288,7 @@ function persistStore() {
       store.snapshots = nextSnaps;
     }
 
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(store), "utf8");
+    writeDataAtomicSync(HISTORY_FILE, JSON.stringify(store));
   } catch {
     // Non-fatal if filesystem is read-only
   }
@@ -316,10 +323,19 @@ export function buildPoissonFromLambdas(
   htShare: number,
   homeSample: number,
   awaySample: number,
+  opts?: { dixonRho?: number; drawScale?: number },
 ): VirtualPoissonModel {
   const lH = Math.max(0.28, Math.min(4.4, lamH));
   const lA = Math.max(0.22, Math.min(4.0, lamA));
   const hs = Math.max(0.35, Math.min(0.55, htShare));
+  const dcRho =
+    typeof opts?.dixonRho === "number" && Number.isFinite(opts.dixonRho)
+      ? Math.max(-0.2, Math.min(0.2, opts.dixonRho))
+      : DIXON_COLES_RHO;
+  const drawScale =
+    typeof opts?.drawScale === "number" && Number.isFinite(opts.drawScale)
+      ? Math.max(0.45, Math.min(1.15, opts.drawScale))
+      : 1.0;
 
   const MAX_G = 10;
   const ph = poissonPmf(lH, MAX_G);
@@ -330,10 +346,11 @@ export function buildPoissonFromLambdas(
     const row: number[] = [];
     for (let j = 0; j < MAX_G; j++) {
       let p = ph[i] * pa[j];
-      if (i === 0 && j === 0) p *= 1 - lH * lA * DIXON_COLES_RHO;
-      else if (i === 0 && j === 1) p *= 1 + lH * DIXON_COLES_RHO;
-      else if (i === 1 && j === 0) p *= 1 + lA * DIXON_COLES_RHO;
-      else if (i === 1 && j === 1) p *= 1 - DIXON_COLES_RHO;
+      if (i === 0 && j === 0) p *= 1 - lH * lA * dcRho;
+      else if (i === 0 && j === 1) p *= 1 + lH * dcRho;
+      else if (i === 1 && j === 0) p *= 1 + lA * dcRho;
+      else if (i === 1 && j === 1) p *= 1 - dcRho;
+      if (i === j && drawScale !== 1) p *= drawScale;
       p = Math.max(0, p);
       sum += p;
       row.push(p);
@@ -388,6 +405,16 @@ export function buildPoissonFromLambdas(
         }
       }
     }
+  }
+  if (drawScale !== 1 && hfSum > 0) {
+    for (const k of keys) htFtRaw[k] /= hfSum;
+    const s1 = htFtRaw["1/1"] + htFtRaw["X/1"] + htFtRaw["2/1"];
+    if (s1 > 0) { const c1 = p1 / s1; htFtRaw["1/1"] *= c1; htFtRaw["X/1"] *= c1; htFtRaw["2/1"] *= c1; }
+    const sX = htFtRaw["1/X"] + htFtRaw["X/X"] + htFtRaw["2/X"];
+    if (sX > 0) { const cX = pX / sX; htFtRaw["1/X"] *= cX; htFtRaw["X/X"] *= cX; htFtRaw["2/X"] *= cX; }
+    const s2 = htFtRaw["1/2"] + htFtRaw["X/2"] + htFtRaw["2/2"];
+    if (s2 > 0) { const c2 = p2 / s2; htFtRaw["1/2"] *= c2; htFtRaw["X/2"] *= c2; htFtRaw["2/2"] *= c2; }
+    hfSum = 1;
   }
   const htFtProbs = {} as Record<HtFtCode, number>;
   let bestHtFtCode: HtFtCode = "1/1";
@@ -615,14 +642,28 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
 
   if (settled.length < 40) {
     return [
-      mkEmpty("over25", "Over 2.5 Goals", "Over 2.5"),
-      mkEmpty("over35", "Over 3.5 Goals", "Over 3.5"),
-      mkEmpty("comeback", "HT/FT Comeback", "Comeback"),
-      mkEmpty("draw", "Full-Time Draw", "Draw (X)"),
+      mkEmpty("1x2", "1X2 (Full-Time Result)", "1X2"),
+      mkEmpty("dc12", "12 (Home or Away Win)", "12"),
       mkEmpty("btts", "Both Teams Score", "GG"),
+      mkEmpty("ng", "No Both Teams Score", "NG"),
+      mkEmpty("over15", "Over 1.5 Goals", "Over 1.5"),
+      mkEmpty("under15", "Under 1.5 Goals", "Under 1.5"),
+      mkEmpty("over25", "Over 2.5 Goals", "Over 2.5"),
+      mkEmpty("under25", "Under 2.5 Goals", "Under 2.5"),
+      mkEmpty("over35", "Over 3.5 Goals", "Over 3.5"),
+      mkEmpty("under35", "Under 3.5 Goals", "Under 3.5"),
+      mkEmpty("draw", "Full-Time Draw", "Draw"),
       mkEmpty("htft11", "HT/FT 1/1", "1/1"),
       mkEmpty("htft22", "HT/FT 2/2", "2/2"),
-      mkEmpty("under15", "Under 1.5 Goals", "Under 1.5"),
+      mkEmpty("htftx1", "HT/FT X/1", "X/1"),
+      mkEmpty("htftx2", "HT/FT X/2", "X/2"),
+      mkEmpty("htftxx", "HT/FT X/X", "X/X"),
+      mkEmpty("htft1x", "HT/FT 1/X", "1/X"),
+      mkEmpty("htft2x", "HT/FT 2/X", "2/X"),
+      mkEmpty("htft12", "HT/FT 1/2", "1/2"),
+      mkEmpty("htft21", "HT/FT 2/1", "2/1"),
+      mkEmpty("comeback", "CB (1/2 & 2/1 Comeback)", "CB"),
+      mkEmpty("cap", "CAP (Non-Comeback)", "CAP"),
     ];
   }
 
@@ -639,8 +680,17 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
     btts: boolean;
     draw: boolean;
     htft11: boolean;
+    htft1x: boolean;
+    htft12: boolean;
+    htftx1: boolean;
+    htftxx: boolean;
+    htftx2: boolean;
+    htft21: boolean;
+    htft2x: boolean;
     htft22: boolean;
     comeback: boolean;
+    cap: boolean;
+    fav1x2: boolean;
   }> = [];
 
   for (const m of ordered) {
@@ -651,19 +701,31 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
     if (hs && as && hs.n >= 2 && as.n >= 2) {
       const hGf = hs.gf / hs.n, hGa = hs.ga / hs.n, hSh = hs.sh / hs.n;
       const aGf = as.gf / as.n, aGa = as.ga / as.n, aSh = as.sh / as.n;
+      const homeEdge = (hGf - hGa) - (aGf - aGa);
+      const isCb = m.isComeback || m.htFtCode === "1/2" || m.htFtCode === "2/1";
+      const favPick = homeEdge >= -0.15 ? "1" : "2";
       obs.push({
         combTot: hGf + hGa + aGf + aGa,
         combDef: hGa + aGa,
         comb2H: hSh + aSh,
-        homeEdge: (hGf - hGa) - (aGf - aGa),
+        homeEdge,
         over25: m.over25,
         over35: m.totalGoals >= 4,
         under15: m.totalGoals <= 1,
         btts: m.btts,
         draw: m.ftResult === "X",
         htft11: m.htFtCode === "1/1",
+        htft1x: m.htFtCode === "1/X",
+        htft12: m.htFtCode === "1/2",
+        htftx1: m.htFtCode === "X/1",
+        htftxx: m.htFtCode === "X/X",
+        htftx2: m.htFtCode === "X/2",
+        htft21: m.htFtCode === "2/1",
+        htft2x: m.htFtCode === "2/X",
         htft22: m.htFtCode === "2/2",
-        comeback: m.isComeback,
+        comeback: isCb,
+        cap: !isCb,
+        fav1x2: m.ftResult === favPick,
       });
     }
     const sh = Math.max(0, m.totalGoals - (m.htHome + m.htAway));
@@ -675,14 +737,28 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
 
   if (obs.length < 25) {
     return [
-      mkEmpty("over25", "Over 2.5 Goals", "Over 2.5"),
-      mkEmpty("over35", "Over 3.5 Goals", "Over 3.5"),
-      mkEmpty("comeback", "HT/FT Comeback", "Comeback"),
-      mkEmpty("draw", "Full-Time Draw", "Draw (X)"),
+      mkEmpty("1x2", "1X2 (Full-Time Result)", "1X2"),
+      mkEmpty("dc12", "12 (Home or Away Win)", "12"),
       mkEmpty("btts", "Both Teams Score", "GG"),
+      mkEmpty("ng", "No Both Teams Score", "NG"),
+      mkEmpty("over15", "Over 1.5 Goals", "Over 1.5"),
+      mkEmpty("under15", "Under 1.5 Goals", "Under 1.5"),
+      mkEmpty("over25", "Over 2.5 Goals", "Over 2.5"),
+      mkEmpty("under25", "Under 2.5 Goals", "Under 2.5"),
+      mkEmpty("over35", "Over 3.5 Goals", "Over 3.5"),
+      mkEmpty("under35", "Under 3.5 Goals", "Under 3.5"),
+      mkEmpty("draw", "Full-Time Draw", "Draw"),
       mkEmpty("htft11", "HT/FT 1/1", "1/1"),
       mkEmpty("htft22", "HT/FT 2/2", "2/2"),
-      mkEmpty("under15", "Under 1.5 Goals", "Under 1.5"),
+      mkEmpty("htftx1", "HT/FT X/1", "X/1"),
+      mkEmpty("htftx2", "HT/FT X/2", "X/2"),
+      mkEmpty("htftxx", "HT/FT X/X", "X/X"),
+      mkEmpty("htft1x", "HT/FT 1/X", "1/X"),
+      mkEmpty("htft2x", "HT/FT 2/X", "2/X"),
+      mkEmpty("htft12", "HT/FT 1/2", "1/2"),
+      mkEmpty("htft21", "HT/FT 2/1", "2/1"),
+      mkEmpty("comeback", "CB (1/2 & 2/1 Comeback)", "CB"),
+      mkEmpty("cap", "CAP (Non-Comeback)", "CAP"),
     ];
   }
 
@@ -717,7 +793,7 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
       sampleCount: yes.length,
       totalAnalyzed: obs.length,
       verdict: lift >= 7 ? "strong" : lift >= 3 ? "moderate" : "weak",
-      plainSummary: `From ${obs.length.toLocaleString()} live-captured SPV matches. Keeps improving automatically as rounds settle.`,
+      plainSummary: `From ${obs.length.toLocaleString()} live-captured matches. Keeps improving automatically as rounds settle.`,
       commonTraits: [
         {
           key: id,
@@ -748,14 +824,28 @@ export function buildSpvPatterns(settled: SpvSettledMatch[]): VirtualPreMatchPat
   };
 
   return [
-    evalPat("over25", "Over 2.5 Goals", "Over 2.5", (o) => o.over25, (o) => o.combTot, "Combined total goals", (o) => o.combTot),
-    evalPat("over35", "Over 3.5 Goals", "Over 3.5", (o) => o.over35, (o) => o.combTot, "Combined total goals", (o) => o.combTot),
-    evalPat("comeback", "HT/FT Comeback", "Comeback", (o) => o.comeback, (o) => o.combDef, "Defense leak (GA)", (o) => o.combDef),
-    evalPat("draw", "Full-Time Draw", "Draw (X)", (o) => o.draw, (o) => -Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
+    evalPat("1x2", "1X2 (Full-Time Result)", "1X2", (o) => o.fav1x2, (o) => Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
+    evalPat("dc12", "12 (Home or Away Win)", "12", (o) => !o.draw, (o) => Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
     evalPat("btts", "Both Teams Score", "GG", (o) => o.btts, (o) => o.combDef, "Defense leak (GA)", (o) => o.combDef),
+    evalPat("ng", "No Both Teams Score", "NG", (o) => !o.btts, (o) => -o.combDef, "Defense leak (GA)", (o) => o.combDef),
+    evalPat("over15", "Over 1.5 Goals", "Over 1.5", (o) => !o.under15, (o) => o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("under15", "Under 1.5 Goals", "Under 1.5", (o) => o.under15, (o) => -o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("over25", "Over 2.5 Goals", "Over 2.5", (o) => o.over25, (o) => o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("under25", "Under 2.5 Goals", "Under 2.5", (o) => !o.over25, (o) => -o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("over35", "Over 3.5 Goals", "Over 3.5", (o) => o.over35, (o) => o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("under35", "Under 3.5 Goals", "Under 3.5", (o) => !o.over35, (o) => -o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("draw", "Full-Time Draw", "Draw", (o) => o.draw, (o) => -Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
     evalPat("htft11", "HT/FT 1/1", "1/1", (o) => o.htft11, (o) => o.homeEdge, "Home goal edge", (o) => o.homeEdge),
     evalPat("htft22", "HT/FT 2/2", "2/2", (o) => o.htft22, (o) => -o.homeEdge, "Away goal edge", (o) => -o.homeEdge),
-    evalPat("under15", "Under 1.5 Goals", "Under 1.5", (o) => o.under15, (o) => -o.combTot, "Combined total goals", (o) => o.combTot),
+    evalPat("htftx1", "HT/FT X/1", "X/1", (o) => o.htftx1, (o) => o.homeEdge, "Home goal edge", (o) => o.homeEdge),
+    evalPat("htftx2", "HT/FT X/2", "X/2", (o) => o.htftx2, (o) => -o.homeEdge, "Away goal edge", (o) => -o.homeEdge),
+    evalPat("htftxx", "HT/FT X/X", "X/X", (o) => o.htftxx, (o) => -Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
+    evalPat("htft1x", "HT/FT 1/X", "1/X", (o) => o.htft1x, (o) => -Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
+    evalPat("htft2x", "HT/FT 2/X", "2/X", (o) => o.htft2x, (o) => -Math.abs(o.homeEdge), "Goal edge gap", (o) => Math.abs(o.homeEdge)),
+    evalPat("htft12", "HT/FT 1/2", "1/2", (o) => o.htft12, (o) => o.combDef, "Defense leak (GA)", (o) => o.combDef),
+    evalPat("htft21", "HT/FT 2/1", "2/1", (o) => o.htft21, (o) => o.combDef, "Defense leak (GA)", (o) => o.combDef),
+    evalPat("comeback", "CB (1/2 & 2/1 Comeback)", "CB", (o) => o.comeback, (o) => o.combDef, "Defense leak (GA)", (o) => o.combDef),
+    evalPat("cap", "CAP (Non-Comeback)", "CAP", (o) => o.cap, (o) => -o.combDef, "Defense leak (GA)", (o) => o.combDef),
   ];
 }
 

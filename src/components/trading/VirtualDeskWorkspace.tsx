@@ -9,7 +9,6 @@ import {
   Clock,
   Copy,
   Database,
-  Dices,
   ExternalLink,
   Flame,
   History,
@@ -25,13 +24,14 @@ import {
 import { toast } from "sonner";
 import { TradingHeader } from "@/components/layout/TradingHeader";
 import { Over25HtFtLabPanel } from "@/components/trading/Over25HtFtLabPanel";
-import { RngBrainPanel } from "@/components/trading/RngBrainPanel";
-import { SimplePicksView } from "@/components/trading/SimplePicksView";
+import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
+import { ResultsHistoryView } from "@/components/trading/ResultsHistoryView";
 import { PageBookedHistoryPanel } from "@/components/trading/PageBookedHistoryPanel";
 import { useBookedHistory } from "@/lib/booked-history-context";
 import {
   bookVirtualDeskPicks,
   fetchVirtualDesk,
+  fetchVirtualResultsMatchday,
   gradeVirtualTickets,
   htFtCodeToMarketOption,
   resolveClientVirtualSelection,
@@ -43,10 +43,14 @@ import {
   type VirtualBookingResponse,
   type VirtualDeskResponse,
   type VirtualMarketOption,
+  type VirtualSettledMatch,
   type VirtualUpcomingMatch,
 } from "@/lib/virtual-api";
 
-type DeskTab = "none" | "upcoming" | "rng-brain" | "o25-htft" | "comebacks" | "decisions" | "analytics" | "teams" | "results";
+// Toggle to false to unhide Market, TTT, RNG Brain, and More Stats buttons in Pawa Lab.
+const BOOKING_ONLY_MODE = true;
+
+type DeskTab = "none" | "upcoming" | "o25-htft" | "comebacks" | "decisions" | "analytics" | "teams" | "results";
 type ResultFilter = "ALL" | "COMEBACK" | "LEAD_LOST" | "HIGH_GOALS" | "NIL_NIL";
 type FlipFilter = "ALL" | "1/2" | "2/1" | "1/X" | "2/X";
 
@@ -107,9 +111,11 @@ function codeTone(code: HtFtCode): string {
   return "text-[#EAECEF]";
 }
 
+let lastVirtualDeskCache: VirtualDeskResponse | null = null;
+
 export function VirtualDeskWorkspace() {
-  const [data, setData] = useState<VirtualDeskResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<VirtualDeskResponse | null>(() => lastVirtualDeskCache);
+  const [loading, setLoading] = useState(() => !lastVirtualDeskCache);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +144,31 @@ export function VirtualDeskWorkspace() {
   const [customPicks, setCustomPicks] = useState<Record<string, VirtualMarketOption>>({});
   const [showFilters, setShowFilters] = useState<boolean>(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState<boolean>(false);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+  const isSectionOpen = (key: string) => !collapsedSections[key];
+  const toggleSection = (key: string) =>
+    setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const [selectedHistoryMd, setSelectedHistoryMd] = useState<string>("");
+  const [historyMdCache, setHistoryMdCache] = useState<Record<string, VirtualSettledMatch[]>>({});
+  const [loadingHistoryMd, setLoadingHistoryMd] = useState<boolean>(false);
+
+  const handleSelectHistoryMatchday = useCallback(
+    async (mdKey: string) => {
+      setSelectedHistoryMd(mdKey);
+      const latestKey = data?.resultsMatchdays?.[0]?.key ?? "";
+      if (!mdKey || mdKey === latestKey || historyMdCache[mdKey]) return;
+      setLoadingHistoryMd(true);
+      try {
+        const res = await fetchVirtualResultsMatchday(mdKey);
+        setHistoryMdCache((prev) => ({ ...prev, [res.matchdayKey]: res.matches }));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not load matchday results.");
+      } finally {
+        setLoadingHistoryMd(false);
+      }
+    },
+    [data?.resultsMatchdays, historyMdCache],
+  );
   const [booking, setBooking] = useState<boolean>(false);
   const [bookingResult, setBookingResult] = useState<VirtualBookingResponse | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -158,7 +189,15 @@ export function VirtualDeskWorkspace() {
         throw new Error("Received an incomplete virtual sports payload.");
       }
       const upcoming = res.upcomingMatches;
+      lastVirtualDeskCache = res;
       setData(res);
+      const topMdKey = res.resultsMatchdays?.[0]?.key;
+      if (topMdKey && Array.isArray(res.recentResults) && res.recentResults.length > 0) {
+        setHistoryMdCache((prev) => ({
+          ...prev,
+          [topMdKey]: res.recentResults,
+        }));
+      }
       setError(null);
       const openIds = new Set(upcoming.map((m) => m.id));
       const openRoundIds = new Set(upcoming.map((m) => m.roundId));
@@ -212,7 +251,7 @@ export function VirtualDeskWorkspace() {
   };
 
   useEffect(() => {
-    void loadDesk(false);
+    void loadDesk(false, Boolean(lastVirtualDeskCache));
   }, [loadDesk]);
 
   useEffect(() => {
@@ -237,7 +276,7 @@ export function VirtualDeskWorkspace() {
     if (left === 0 && lastRolledRoundRef.current !== active.id) {
       lastRolledRoundRef.current = active.id;
       const t = setTimeout(() => {
-        void loadDesk(true, true);
+        void loadDesk(false, true);
       }, 2_000);
       return () => clearTimeout(t);
     }
@@ -492,7 +531,7 @@ export function VirtualDeskWorkspace() {
           `${idx + 1}. [${leg.regionName || leg.leagueName}] MD ${leg.roundName} · ${leg.fixture} — ${leg.outcomeLabel} | RNG ${leg.probPct.toFixed(1)}%${leg.xgHome != null && leg.xgAway != null ? ` | xG ${leg.xgHome.toFixed(2)}–${leg.xgAway.toFixed(2)}` : ""}${leg.topScore ? ` | Top ${leg.topScore}` : ""}`,
       );
       return [
-        `Virtual Lab — RNG Study Predictions (${previewLegs.length} Games · Odds Ignored)`,
+        `Pawa Lab — RNG Study Predictions (${previewLegs.length} Games · Odds Ignored)`,
         `Avg RNG ${previewAvgProb.toFixed(1)}% | Model: Club Attack/Defense Ratings + Home Edge + 1H/2H Split`,
         "",
         ...lines,
@@ -503,7 +542,7 @@ export function VirtualDeskWorkspace() {
         `${idx + 1}. [${leg.regionName || leg.leagueName}] MD ${leg.roundName} · ${leg.fixture} — ${leg.outcomeLabel} @${leg.odds.toFixed(2)} (${leg.probPct.toFixed(1)}%)`,
     );
     return [
-      `Virtual Lab — Best ${previewLegs.length} Picks`,
+      `Pawa Lab — Best ${previewLegs.length} Picks`,
       `Combined @${previewCombinedOdds.toFixed(2)} | Avg Leg ${previewAvgProb.toFixed(1)}% | Est. Return ₦${previewEstPayout.toLocaleString()}`,
       "",
       ...lines,
@@ -559,6 +598,7 @@ export function VirtualDeskWorkspace() {
     <div className="min-h-screen bg-[#0B0E11] pb-24 text-[#EAECEF] lg:pb-12">
       <TradingHeader
         activeRoute="virtual-desk"
+        hideInstallButton={BOOKING_ONLY_MODE}
         primaryAction={
           <button
             type="button"
@@ -577,7 +617,7 @@ export function VirtualDeskWorkspace() {
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#2B3139] bg-[#161A1E] px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-sm font-bold tracking-tight text-[#EAECEF]">
-              Virtual Lab
+              Pawa Lab
             </h1>
             {data?.activeRound ? (
               <>
@@ -647,11 +687,23 @@ export function VirtualDeskWorkspace() {
           </div>
         ) : null}
 
-        {/* SIMPLE DEFAULT VIEW (ALL HEAVY STATS RUN QUIETLY IN THE BACKEND) */}
+        {/* SIMPLE DEFAULT VIEW (ALL HEAVY STATS & AUTOBOOK RUN QUIETLY IN THE BACKEND) */}
         <SimplePicksView
           upcomingMatches={data?.upcomingMatches ?? []}
+          upcomingRounds={data?.upcomingRounds ?? []}
           patterns={data?.preMatchPatterns ?? []}
           totalMatches={data?.historySummary.totalMatches ?? 0}
+          rngBrain={data?.rngBrain}
+          bookCalibration={data?.bookCalibration}
+          enableBooking
+          bookingProvider="pawa"
+          hideSecondaryButtons={BOOKING_ONLY_MODE}
+          onVirtualBooked={(rec) => void recordBookedTrade(rec, { alreadySavedOnServer: true })}
+          onVirtualBook100Saved={() => void loadDesk(false, true)}
+          getMatchUrl={(m) =>
+            m.matchdayUrl || "https://www.betpawa.ng/virtual-sports?virtualTab=upcoming"
+          }
+          nowMs={nowMs}
           onSelectMatch={(matchId) => {
             setSelectedMatchId(matchId);
             setShowAdvancedTools(true);
@@ -659,7 +711,65 @@ export function VirtualDeskWorkspace() {
           }}
         />
 
+        {/* RESULTS HISTORY (EXACT MIRROR OF Trading Card WITH PAST 100 MATCHDAYS) */}
+        <ResultsHistoryView
+          patterns={data?.preMatchPatterns ?? []}
+          rngBrain={data?.rngBrain}
+          upcomingMatches={data?.upcomingMatches ?? []}
+          book100Rounds={data?.book100Rounds}
+          hideSecondaryButtons={BOOKING_ONLY_MODE}
+          matchdayCatalog={data?.resultsMatchdays}
+          activeMatchdayOverride={
+            selectedHistoryMd && (data?.resultsMatchdays ?? []).some((d) => d.key === selectedHistoryMd)
+              ? selectedHistoryMd
+              : data?.resultsMatchdays?.[0]?.key
+          }
+          onSelectMatchday={(key) => void handleSelectHistoryMatchday(key)}
+          loadingMatchday={loadingHistoryMd}
+          matches={(() => {
+            const latestKey = data?.resultsMatchdays?.[0]?.key ?? "";
+            const activeKey =
+              selectedHistoryMd && (data?.resultsMatchdays ?? []).some((d) => d.key === selectedHistoryMd)
+                ? selectedHistoryMd
+                : latestKey;
+            const source =
+              activeKey && activeKey !== latestKey && historyMdCache[activeKey]
+                ? historyMdCache[activeKey]
+                : (data?.recentResults ?? []);
+            return source.map((m) => ({
+              id: m.id,
+              regionName: m.regionName || m.leagueName,
+              leagueName: m.leagueName,
+              matchdayKey: m.roundName ? `${m.seasonId}:${m.roundName}` : undefined,
+              roundLabel: m.roundName ? `MD ${m.roundName}` : undefined,
+              timestampIso: m.startTimeIso,
+              homeTeam: m.homeTeam,
+              awayTeam: m.awayTeam,
+              htHome: m.htHome,
+              htAway: m.htAway,
+              shHome: m.shHome,
+              shAway: m.shAway,
+              ftHome: m.ftHome,
+              ftAway: m.ftAway,
+              htFtCode: m.htFtCode,
+              ftResult: m.ftResult,
+              isComeback: m.isComeback,
+              poissonModel: m.poissonModel,
+              preMatchTraits: m.preMatchTraits,
+              preOdds1X2: m.preOdds1X2,
+              preOddsDc: m.preOddsDc,
+              preOddsO15: m.preOddsO15,
+              preOddsO25: m.preOddsO25,
+              preOddsO35: m.preOddsO35,
+              preOddsBtts: m.preOddsBtts,
+              fullOddsBest100: m.fullOddsBest100 ?? null,
+              tttPicks: m.tttPicks ?? null,
+            }));
+          })()}
+        />
+
         {/* ONE QUIET TOGGLE FOR FULL LABS, TOOLS & HISTORY */}
+        {!BOOKING_ONLY_MODE ? (
         <div className="flex justify-center pt-1">
           <button
             type="button"
@@ -679,70 +789,92 @@ export function VirtualDeskWorkspace() {
             )}
           </button>
         </div>
+        ) : null}
 
-        {showAdvancedTools ? (
+        {!BOOKING_ONLY_MODE && showAdvancedTools ? (
           <>
         {/* PRIMARY CARD: PURE RNG STUDY PREDICTIONS */}
         <section className="space-y-3.5 rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
           {/* Card Header + Quick Count Buttons */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 className="text-base font-bold text-[#EAECEF]">
-                {customPickCount > 0
-                  ? `Custom Slip (${customPickCount})`
-                  : bookCount >= 999
-                    ? `All ${previewLegs.length} Games · RNG Study`
-                    : `Top ${bookCount} · ${ignoreOdds ? "RNG Study" : "Market Picks"}`}
-              </h2>
-              <span className="text-xs text-[#848E9C]">
-                {ignoreOdds
-                  ? "Predicted purely from settled club attack/defense ratings, home edge & 1H/2H split — odds ignored"
-                  : bookMarket === "ALL_MARKETS_BIG_ODDS"
-                    ? "Big-odds picks (@2.20–@10.00) ranked by hit-rate + value edge"
-                    : bookMarket === "ALL_MARKETS_MID_VALUE"
-                      ? "Mid-range picks (@1.50–@2.19) balancing hit-rate and odds"
-                      : bookMarket === "ALL_MARKETS_BEST_EDGE"
-                        ? "All odds tiers ranked where model % exceeds implied odds"
-                        : "Highest observed hit-rate across open games"}
+            <button
+              type="button"
+              onClick={() => toggleSection("rng-study")}
+              aria-expanded={isSectionOpen("rng-study")}
+              className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 text-left"
+            >
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <h2 className="text-base font-bold text-[#EAECEF]">
+                  {customPickCount > 0
+                    ? `Custom Slip (${customPickCount})`
+                    : bookCount >= 999
+                      ? `All ${previewLegs.length} Games · RNG Study`
+                      : `Top ${bookCount} · ${ignoreOdds ? "RNG Study" : "Market Picks"}`}
+                </h2>
+                {isSectionOpen("rng-study") ? (
+                  <span className="text-xs text-[#848E9C]">
+                    {ignoreOdds
+                      ? "Predicted purely from settled club attack/defense ratings, home edge & 1H/2H split — odds ignored"
+                      : bookMarket === "ALL_MARKETS_BIG_ODDS"
+                        ? "Big-odds picks (@2.20–@10.00) ranked by hit-rate + value edge"
+                        : bookMarket === "ALL_MARKETS_MID_VALUE"
+                          ? "Mid-range picks (@1.50–@2.19) balancing hit-rate and odds"
+                          : bookMarket === "ALL_MARKETS_BEST_EDGE"
+                            ? "All odds tiers ranked where model % exceeds implied odds"
+                            : "Highest observed hit-rate across open games"}
+                  </span>
+                ) : null}
+              </div>
+              <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-[#2B3139] bg-[#0B0E11] text-[#848E9C]">
+                {isSectionOpen("rng-study") ? (
+                  <ChevronUp className="size-4" />
+                ) : (
+                  <ChevronDown className="size-4" />
+                )}
               </span>
-            </div>
+            </button>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {customPickCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setCustomPicks({})}
-                  className="cursor-pointer rounded-lg border border-[#F6465D]/50 bg-[#0B0E11] px-2.5 py-1 text-[11px] font-semibold text-[#F6465D] hover:bg-[#F6465D]/10"
-                >
-                  Clear Custom
-                </button>
-              ) : (
-                <>
-                  <span className="mr-0.5 hidden text-[11px] text-[#848E9C] sm:inline">Show:</span>
-                  {[
-                    { value: 5, label: "5" },
-                    { value: 10, label: "10" },
-                    { value: 20, label: "20" },
-                    { value: 30, label: "30" },
-                    { value: 999, label: "All" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setBookCount(opt.value)}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition-colors ${
-                        bookCount === opt.value
-                          ? "bg-[#F0B90B] text-[#0B0E11]"
-                          : "border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </>
-              )}
-            </div>
+            {isSectionOpen("rng-study") ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {customPickCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setCustomPicks({})}
+                    className="cursor-pointer rounded-lg border border-[#F6465D]/50 bg-[#0B0E11] px-2.5 py-1 text-[11px] font-semibold text-[#F6465D] hover:bg-[#F6465D]/10"
+                  >
+                    Clear Custom
+                  </button>
+                ) : (
+                  <>
+                    <span className="mr-0.5 hidden text-[11px] text-[#848E9C] sm:inline">Show:</span>
+                    {[
+                      { value: 5, label: "5" },
+                      { value: 10, label: "10" },
+                      { value: 20, label: "20" },
+                      { value: 30, label: "30" },
+                      { value: 999, label: "All" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setBookCount(opt.value)}
+                        className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition-colors ${
+                          bookCount === opt.value
+                            ? "bg-[#F0B90B] text-[#0B0E11]"
+                            : "border border-[#2B3139] bg-[#0B0E11] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            ) : null}
           </div>
+
+          {isSectionOpen("rng-study") ? (
+            <>
 
           {/* Mode Switcher + Ignore Odds Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1449,6 +1581,8 @@ export function VirtualDeskWorkspace() {
               </div>
             </div>
           ) : null}
+            </>
+          ) : null}
         </section>
 
         {/* Quiet Secondary Tabs (click to explore deeper stats & history) */}
@@ -1456,7 +1590,6 @@ export function VirtualDeskWorkspace() {
           {(
             [
               { id: "upcoming", label: "All Matches", Icon: Activity },
-              { id: "rng-brain", label: "RNG Brain", Icon: Dices },
               { id: "o25-htft", label: "O2.5 & HT/FT Lab", Icon: Target },
               { id: "comebacks", label: "Comebacks", Icon: Flame },
               { id: "decisions", label: "How RNG Decides", Icon: BarChart3 },
@@ -1690,47 +1823,34 @@ export function VirtualDeskWorkspace() {
                               <h3 className="mt-1 truncate text-sm font-bold text-[#EAECEF]">
                                 {m.fixture}
                               </h3>
-                              <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-[#848E9C]">
-                                {ignoreOdds && m.poissonModel ? (
-                                  <>
-                                    <span className="text-[#EAECEF]">
+                              <VirtualMatchOddsLines
+                                match={m}
+                                className="mt-1"
+                                trailing={
+                                  m.poissonModel ? (
+                                    <span className="text-[#0ECB81]">
                                       xG {m.poissonModel.lambdaHome.toFixed(2)}–{m.poissonModel.lambdaAway.toFixed(2)}
                                     </span>
-                                    <span>·</span>
-                                    <span>
-                                      1:{m.poissonModel.p1.toFixed(0)}% X:{m.poissonModel.pX.toFixed(0)}% 2:{m.poissonModel.p2.toFixed(0)}%
-                                    </span>
-                                    <span>·</span>
+                                  ) : ou25 ? (
                                     <span className="text-[#0ECB81]">
-                                      O2.5 {m.poissonModel.pOver25.toFixed(0)}%
+                                      O2.5 {ou25.overProbPct.toFixed(0)}%
                                     </span>
-                                    <span>·</span>
-                                    <span>GG {m.poissonModel.pBttsYes.toFixed(0)}%</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    {m.odds1X2 ? (
-                                      <span>
-                                        1 @{m.odds1X2.home.toFixed(2)} · X @{m.odds1X2.draw.toFixed(2)} · 2 @{m.odds1X2.away.toFixed(2)}
-                                      </span>
-                                    ) : null}
-                                    {ou25 ? (
-                                      <>
-                                        <span>·</span>
-                                        <span className="text-[#0ECB81]">
-                                          O2.5 @{ou25.over.toFixed(2)} ({ou25.overProbPct.toFixed(0)}%)
-                                        </span>
-                                      </>
-                                    ) : null}
-                                    {m.btts ? (
-                                      <>
-                                        <span>·</span>
-                                        <span>GG @{m.btts.yes.toFixed(2)}</span>
-                                      </>
-                                    ) : null}
-                                  </>
-                                )}
-                              </div>
+                                  ) : null
+                                }
+                              />
+                              {ignoreOdds && m.poissonModel ? (
+                                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10px] tabular-nums text-[#848E9C]">
+                                  <span>
+                                    Fair 1:{m.poissonModel.p1.toFixed(0)}% X:{m.poissonModel.pX.toFixed(0)}% 2:{m.poissonModel.p2.toFixed(0)}%
+                                  </span>
+                                  <span>·</span>
+                                  <span className="text-[#0ECB81]">
+                                    O2.5 {m.poissonModel.pOver25.toFixed(0)}%
+                                  </span>
+                                  <span>·</span>
+                                  <span>GG {m.poissonModel.pBttsYes.toFixed(0)}%</span>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
 
@@ -1816,6 +1936,7 @@ export function VirtualDeskWorkspace() {
                       <h2 className="mt-1 text-base font-bold text-[#EAECEF]">
                         {selectedMatch.fixture}
                       </h2>
+                      <VirtualMatchOddsLines match={selectedMatch} className="mt-1.5" />
                       <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-[#848E9C]">
                         <span>
                           {selectedMatch.homeTeam} Pos #{selectedMatch.homeStanding?.position ?? "-"} ·{" "}
@@ -2987,36 +3108,42 @@ export function VirtualDeskWorkspace() {
           </div>
         ) : null}
 
-        {/* TAB: RNG BRAIN (SIMULATOR + INDEPENDENCE PROOF) */}
-        {activeTab === "rng-brain" ? (
-          data?.rngBrain ? (
-            <RngBrainPanel
-              brain={data.rngBrain}
-              upcomingMatches={data.upcomingMatches}
-            />
-          ) : (
-            <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-6 text-center text-xs text-[#848E9C]">
-              Loading RNG Brain data…
-            </section>
-          )
-        ) : null}
-
         {/* TAB: DEEP OVER 2.5 & HT/FT LAB */}
         {activeTab === "o25-htft" ? (
-          data?.over25HtFtStudy ? (
-            <Over25HtFtLabPanel
-              study={data.over25HtFtStudy}
-              upcomingMatches={data.upcomingMatches}
-              onSelectMatch={(matchId) => {
-                setSelectedMatchId(matchId);
-                setActiveTab("upcoming");
-              }}
-            />
-          ) : (
-            <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-6 text-center text-xs text-[#848E9C]">
-              Loading deep Over 2.5 & HT/FT study data…
-            </section>
-          )
+          <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4">
+            <button
+              type="button"
+              onClick={() => toggleSection("o25-htft")}
+              aria-expanded={isSectionOpen("o25-htft")}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left"
+            >
+              <span className="flex items-center gap-2 text-sm font-bold text-[#EAECEF]">
+                <Target className="size-4 text-[#F0B90B]" />
+                <span>O2.5 &amp; HT/FT Lab</span>
+              </span>
+              <span className="inline-flex size-7 items-center justify-center rounded-md border border-[#2B3139] bg-[#0B0E11] text-[#848E9C]">
+                {isSectionOpen("o25-htft") ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+              </span>
+            </button>
+            {isSectionOpen("o25-htft") ? (
+              <div className="mt-3">
+                {data?.over25HtFtStudy ? (
+                  <Over25HtFtLabPanel
+                    study={data.over25HtFtStudy}
+                    upcomingMatches={data.upcomingMatches}
+                    onSelectMatch={(matchId) => {
+                      setSelectedMatchId(matchId);
+                      setActiveTab("upcoming");
+                    }}
+                  />
+                ) : (
+                  <div className="py-6 text-center text-xs text-[#848E9C]">
+                    Loading deep Over 2.5 &amp; HT/FT study data…
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </section>
         ) : null}
 
         {/* TAB 5: PAST SETTLED RESULTS & FLIPS */}
@@ -3208,7 +3335,7 @@ export function VirtualDeskWorkspace() {
               </section>
             ) : null}
 
-            <PageBookedHistoryPanel pageKey="virtual-desk" pageLabel="VIRTUAL LAB" />
+            <PageBookedHistoryPanel pageKey="virtual-desk" pageLabel="PAWA LAB" />
           </div>
         ) : null}
           </>

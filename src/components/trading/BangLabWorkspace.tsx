@@ -4,13 +4,16 @@ import {
   ChevronUp,
   Clock,
   Database,
-  ExternalLink,
   History,
   RefreshCw,
 } from "lucide-react";
 import { TradingHeader } from "@/components/layout/TradingHeader";
-import { SimplePicksView } from "@/components/trading/SimplePicksView";
+import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
+import { ResultsHistoryView } from "@/components/trading/ResultsHistoryView";
 import { fetchBangLabClient, type BangLabResponse } from "@/lib/bang-api";
+
+// Toggle to false to unhide Market, TTT, RNG Brain, and More Markets buttons in Bang Lab.
+const BOOKING_ONLY_MODE = true;
 
 function getSecondsLeft(targetIso: string | undefined, nowMs: number): number {
   if (!targetIso) return 0;
@@ -39,40 +42,71 @@ function formatClock(iso: string | undefined): string {
   });
 }
 
+function formatClockSec(isoOrMs: string | number | undefined): string {
+  if (isoOrMs === undefined || isoOrMs === "") return "--:--:--";
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) return "--:--:--";
+  return d.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+function parseKoStartMs(roundId: string | undefined, fallbackMs: number): number {
+  if (roundId && roundId.startsWith("ko_")) {
+    const n = Number(roundId.slice(3));
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return fallbackMs;
+}
+
 type AdvTab = "upcoming" | "leagues" | "history";
 
+let lastBangLabCache: BangLabResponse | null = null;
+
 export function BangLabWorkspace() {
-  const [data, setData] = useState<BangLabResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<BangLabResponse | null>(() => lastBangLabCache);
+  const [loading, setLoading] = useState(() => !lastBangLabCache);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [headerOpen, setHeaderOpen] = useState(false);
   const [leagueFilter, setLeagueFilter] = useState("ALL");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [advTab, setAdvTab] = useState<AdvTab>("upcoming");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const lastAutoKoRef = useRef<string | null>(null);
 
-  const loadLab = useCallback(async (forceRefresh = false) => {
-    if (forceRefresh) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const loadLab = useCallback(async (forceRefresh = false, silent = false) => {
+    if (!silent) {
+      if (forceRefresh) setRefreshing(true);
+      else if (!lastBangLabCache) setLoading(true);
+      setError(null);
+    }
     try {
       const res = await fetchBangLabClient(forceRefresh);
+      lastBangLabCache = res;
       setData(res);
+      if (!silent) setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load BANG LAB.");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "Could not load BANG LAB.");
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void loadLab(false);
+    void loadLab(false, Boolean(lastBangLabCache));
     const id = setInterval(() => {
-      void loadLab(false);
-    }, 35_000);
+      void loadLab(false, true);
+    }, 30_000);
     const tick = setInterval(() => {
       setNowMs(Date.now());
     }, 1_000);
@@ -94,6 +128,18 @@ export function BangLabWorkspace() {
     return list.filter((m) => m.leagueName === leagueFilter);
   }, [data?.upcomingMatches, leagueFilter]);
 
+  const filteredRounds = useMemo(() => {
+    const rounds = data?.upcomingRounds ?? [];
+    if (leagueFilter === "ALL") return rounds;
+    const validIds = new Set(filteredUpcoming.map((m) => m.roundId));
+    return rounds
+      .filter((r) => validIds.has(r.id))
+      .map((r) => ({
+        ...r,
+        matchCount: filteredUpcoming.filter((m) => m.roundId === r.id).length,
+      }));
+  }, [data?.upcomingRounds, filteredUpcoming, leagueFilter]);
+
   const nextKickoffIso = useMemo(() => {
     let bestMs = Infinity;
     let bestIso: string | undefined;
@@ -114,7 +160,7 @@ export function BangLabWorkspace() {
     const secs = getSecondsLeft(nextKickoffIso, nowMs);
     if (secs === 0 && lastAutoKoRef.current !== nextKickoffIso) {
       lastAutoKoRef.current = nextKickoffIso;
-      void loadLab(true);
+      void loadLab(false, true);
     }
   }, [nextKickoffIso, nowMs, loadLab]);
 
@@ -122,6 +168,7 @@ export function BangLabWorkspace() {
     <div className="min-h-screen bg-[#0B0E11] pb-20 text-[#EAECEF] lg:pb-10">
       <TradingHeader
         activeRoute="bang-lab"
+        hideInstallButton={BOOKING_ONLY_MODE}
         primaryAction={
           <button
             type="button"
@@ -140,8 +187,13 @@ export function BangLabWorkspace() {
       <main className="mx-auto max-w-[1200px] space-y-5 px-3.5 pt-4 sm:px-6 sm:pt-6">
         {/* Header Card */}
         <section className="rounded-lg border border-[#2B3139] bg-[#181A20] p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setHeaderOpen((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
+            aria-expanded={headerOpen}
+          >
+            <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded bg-[#0ECB81]/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#0ECB81]">
                   8 Leagues · ~3.7 Min Rounds
@@ -157,26 +209,15 @@ export function BangLabWorkspace() {
               <h1 className="font-display text-2xl font-bold tracking-tight text-[#EAECEF]">
                 BANG LAB
               </h1>
-              <p className="max-w-2xl text-xs leading-relaxed text-[#848E9C] sm:text-sm">
-                Fast virtual football rounds across English League, Bundesliga,
-                Champions Cup, League Mode, World Championship, Nations Cup,
-                Asian Cup, and Euro Cup with fair Win/Loss % and live countdowns.
-              </p>
             </div>
 
-            <a
-              href={data?.hubUrl || "https://www.bangbet.com/ng/virtual"}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded border border-[#2B3139] bg-[#1E2329] px-3.5 font-mono text-xs font-semibold text-[#EAECEF] transition-colors hover:border-[#F0B90B]/60 hover:text-[#F0B90B]"
-            >
-              <span>Open Virtual Hub</span>
-              <ExternalLink className="size-3.5" />
-            </a>
-          </div>
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-[#2B3139] bg-[#0B0E11] text-[#848E9C]">
+              {headerOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+            </span>
+          </button>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#2B3139] pt-3.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+          {headerOpen ? (
+            <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-[#2B3139] pt-3.5">
               {leaguesList.map((lg) => {
                 const active = leagueFilter === lg;
                 return (
@@ -195,28 +236,7 @@ export function BangLabWorkspace() {
                 );
               })}
             </div>
-
-            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#848E9C]">
-              <span>
-                Open:{" "}
-                <strong className="text-[#EAECEF]">
-                  {filteredUpcoming.length}
-                </strong>
-                {data?.allUpcomingCount && data.allUpcomingCount > (data?.upcomingMatches.length ?? 0)
-                  ? ` / ${data.allUpcomingCount}`
-                  : ""}
-              </span>
-              <span>
-                Saved:{" "}
-                <strong className="text-[#EAECEF]">
-                  {data?.training.settledMatchesCount ?? 0}
-                </strong>
-              </span>
-              {data?.fetchedAt ? (
-                <span>Updated {formatClock(data.fetchedAt)}</span>
-              ) : null}
-            </div>
-          </div>
+          ) : null}
         </section>
 
         {error ? (
@@ -230,18 +250,28 @@ export function BangLabWorkspace() {
             Loading live V-Football rounds and market prices...
           </div>
         ) : (
-          <SimplePicksView
+          <>
+            <SimplePicksView
             upcomingMatches={filteredUpcoming}
+            upcomingRounds={filteredRounds}
             patterns={data?.preMatchPatterns ?? []}
             totalMatches={data?.training.settledMatchesCount ?? 0}
+            rngBrain={data?.rngBrain}
+            bookCalibration={data?.bookCalibration}
+            enableExtraMarkets
+            enableBooking
+            bangCalibrated
+            hideSecondaryButtons={BOOKING_ONLY_MODE}
             getMatchUrl={(m) => m.matchdayUrl || "https://www.bangbet.com/ng/virtual"}
-            roundPrefix="#"
+            roundPrefix="KO "
             nowMs={nowMs}
           />
+          </>
         )}
 
         {/* Expandable Details */}
-        <section className="rounded-lg border border-[#2B3139] bg-[#181A20]">
+        {!BOOKING_ONLY_MODE ? (
+          <section className="rounded-lg border border-[#2B3139] bg-[#181A20]">
           <button
             type="button"
             onClick={() => setShowAdvanced((v) => !v)}
@@ -320,14 +350,13 @@ export function BangLabWorkspace() {
                       <div className="mt-1.5 truncate text-xs font-semibold text-[#EAECEF]">
                         {m.homeTeam} vs {m.awayTeam}
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] text-[#848E9C]">
-                        <span>
-                          {m.odds1X2
-                            ? `1: ${m.odds1X2.home.toFixed(2)}  X: ${m.odds1X2.draw.toFixed(2)}  2: ${m.odds1X2.away.toFixed(2)}`
-                            : "Open prices"}
-                        </span>
-                        <span>{formatClock(m.matchStartIso)}</span>
-                      </div>
+                      <VirtualMatchOddsLines
+                        match={m}
+                        className="mt-1.5"
+                        trailing={
+                          <span className="text-[#848E9C]">{formatClock(m.matchStartIso)}</span>
+                        }
+                      />
                     </a>
                   ))}
                 </div>
@@ -377,31 +406,115 @@ export function BangLabWorkspace() {
                     background as matches finish. No fake history is added.
                   </p>
                 ) : (
-                  <div className="space-y-2">
-                    {(data?.settledMatches ?? []).map((m) => (
-                      <div
-                        key={m.eventId}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#2B3139] bg-[#0B0E11] px-3 py-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-semibold text-[#EAECEF]">
-                            {m.homeTeam} vs {m.awayTeam}
-                          </span>
-                          <span className="ml-2 font-mono text-[10px] text-[#848E9C]">
-                            {m.leagueName} · HT {m.htHome}-{m.htAway}
-                          </span>
+                  <div className="space-y-3">
+                    {(() => {
+                      const waveMap = new Map<
+                        string,
+                        { key: string; startMs: number; leagues: Set<string>; items: NonNullable<typeof data>["settledMatches"] }
+                      >();
+                      for (const m of data?.settledMatches ?? []) {
+                        const ts = m.estimateStartTime || Date.parse(m.capturedAtIso) || 0;
+                        const waveMs = parseKoStartMs(m.roundId, ts);
+                        const key = m.roundId || `ko_${waveMs}`;
+                        const existing = waveMap.get(key);
+                        if (existing) {
+                          existing.leagues.add(m.leagueName);
+                          existing.items.push(m);
+                        } else {
+                          waveMap.set(key, {
+                            key,
+                            startMs: waveMs,
+                            leagues: new Set([m.leagueName]),
+                            items: [m],
+                          });
+                        }
+                      }
+                      const waves = [...waveMap.values()].sort((a, b) => b.startMs - a.startMs);
+                      return waves.map((wave) => (
+                        <div key={wave.key} className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded bg-[#1E2329]/70 px-2.5 py-1 font-mono text-[10.5px]">
+                            <span className="font-bold text-[#F0B90B]">
+                              KO {formatClockSec(wave.startMs)}
+                            </span>
+                            <span className="text-[#848E9C]">
+                              {[...wave.leagues].join(" · ")} · {wave.items.length}m
+                            </span>
+                          </div>
+                          {wave.items.map((m) => (
+                            <div
+                              key={m.eventId}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#2B3139] bg-[#0B0E11] px-3 py-2 text-xs"
+                            >
+                              <div>
+                                <span className="font-semibold text-[#EAECEF]">
+                                  {m.homeTeam} vs {m.awayTeam}
+                                </span>
+                                <span className="ml-2 font-mono text-[10px] text-[#848E9C]">
+                                  {m.leagueName} · HT {m.htHome}-{m.htAway}
+                                </span>
+                              </div>
+                              <div className="font-mono text-xs font-bold text-[#F0B90B]">
+                                FT {m.ftHome}-{m.ftAway}
+                              </div>
+                            </div>
+                          ))}
                         </div>
-                        <div className="font-mono text-xs font-bold text-[#F0B90B]">
-                          FT {m.ftHome}-{m.ftAway}
-                        </div>
-                      </div>
-                    ))}
+                      ));
+                    })()}
                   </div>
                 )
               ) : null}
             </div>
           ) : null}
-        </section>
+          </section>
+        ) : null}
+
+        {data ? (
+          <ResultsHistoryView
+            patterns={data.preMatchPatterns}
+            rngBrain={data.rngBrain}
+            upcomingMatches={filteredUpcoming}
+            book100Rounds={data.book100Rounds}
+            enableExtraMarkets
+            bangCalibrated
+            hideSecondaryButtons={BOOKING_ONLY_MODE}
+            matches={data.settledMatches.map((m) => {
+              const ts = m.estimateStartTime || Date.parse(m.capturedAtIso) || 0;
+              const waveMs = parseKoStartMs(m.roundId, ts);
+              const matchdayKey = m.roundId || `ko_${waveMs}`;
+              const koClock = Number.isFinite(waveMs) && waveMs > 0 ? formatClockSec(waveMs) : undefined;
+              const kickoffIso =
+                Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : m.capturedAtIso;
+              return {
+                id: m.eventId,
+                regionName: m.leagueName,
+                leagueName: m.leagueName,
+                matchdayKey,
+                roundLabel: koClock ? `KO ${koClock}` : undefined,
+                timestampIso: kickoffIso,
+                homeTeam: m.homeTeam,
+                awayTeam: m.awayTeam,
+                htHome: m.htHome,
+                htAway: m.htAway,
+                ftHome: m.ftHome,
+                ftAway: m.ftAway,
+                htFtCode: m.htFtCode,
+                ftResult: m.ftResult,
+                isComeback: m.isComeback,
+                poissonModel: m.poissonModel,
+                preMatchTraits: m.preMatchTraits,
+                preOdds1X2: m.preOdds1X2,
+                preOddsDc: m.preOddsDc,
+                preOddsO15: m.preOddsO15,
+                preOddsO25: m.preOddsOu25,
+                preOddsO35: m.preOddsO35,
+                preOddsBtts: m.preOddsBtts,
+                fullOddsBest100: m.fullOddsBest100 ?? null,
+                tttPicks: m.tttPicks ?? null,
+              };
+            })}
+          />
+        ) : null}
       </main>
     </div>
   );

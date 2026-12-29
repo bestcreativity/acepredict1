@@ -1,6 +1,38 @@
 {
-  "updatedAt": "2026-12-22T03:38:57.582Z",
+  "updatedAt": "2026-12-28T17:08:03.446Z",
   "records": [
+    {
+      "id": "virtual_1798477683445_6zcd5j",
+      "pageKey": "virtual-desk",
+      "pageLabel": "VIRTUAL LAB",
+      "sourceLabel": "Virtual Single · Over 1.5",
+      "title": "Netherlands · PEC vs TEL (Over 1.5 Goals)",
+      "stakeNgn": 500,
+      "totalOddsLabel": "@1.05",
+      "codesSummary": "B: Direct (1 legs)",
+      "tickets": [
+        {
+          "bookmaker": "betPawa",
+          "exchangeSymbol": "B",
+          "status": "direct-link",
+          "shareCode": "",
+          "shareUrl": "https://www.betpawa.ng/virtual-sports/match/40370996?virtualTab=upcoming",
+          "totalOdds": "1.05",
+          "stakeNgn": 500,
+          "legsCount": 1,
+          "legs": [
+            {
+              "fixture": "Netherlands · PEC vs TEL",
+              "outcomeLabel": "Over 1.5 Goals",
+              "odds": 1.05,
+              "playUrl": "https://www.betpawa.ng/virtual-sports/match/40370996?virtualTab=upcoming"
+            }
+          ]
+        }
+      ],
+      "bookedAtIso": "2026-12-28T17:08:03.445Z",
+      "bookedAtMs": 1798477683445
+    },
     {
       "id": "virtual_1797910737582_rdnuk3",
       "pageKey": "virtual-desk",

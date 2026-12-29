@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readDataFileTextSync, writeDataAtomicSync } from "./runtime-storage.ts";
 import type {
   HtFtCode,
   VirtualPreMatchPattern,
@@ -26,7 +25,7 @@ import {
 } from "./spv-service.ts";
 
 const ESOCCER_SPORT_ID = "sr:sport:137";
-const HISTORY_FILE = path.resolve(process.cwd(), "data", "spv1-virtual-history.json");
+const HISTORY_FILE = "spv1-virtual-history.json";
 const CACHE_TTL_MS = 60_000;
 const COLLECT_INTERVAL_MS = 120_000;
 
@@ -79,8 +78,9 @@ function ensureStoreLoaded() {
   if (storeLoaded) return;
   storeLoaded = true;
   try {
-    if (!fs.existsSync(HISTORY_FILE)) return;
-    const raw = JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8")) as Partial<Spv1Store>;
+    const text = readDataFileTextSync(HISTORY_FILE);
+    if (!text) return;
+    const raw = JSON.parse(text) as Partial<Spv1Store>;
     if (raw && typeof raw === "object") {
       store = {
         version: 1,
@@ -96,8 +96,6 @@ function ensureStoreLoaded() {
 
 function persistStore() {
   try {
-    const dir = path.dirname(HISTORY_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     // Prune snapshots older than 18 hours so file stays small
     const cutoff = Date.now() - 18 * 3600_000;
     for (const [k, v] of Object.entries(store.snapshots)) {
@@ -112,7 +110,7 @@ function persistStore() {
         .slice(0, keys.length - 12_000)
         .forEach((k) => delete store.settled[k]);
     }
-    fs.writeFileSync(HISTORY_FILE, JSON.stringify(store));
+    writeDataAtomicSync(HISTORY_FILE, JSON.stringify(store));
   } catch {
     // Non-fatal disk write error
   }

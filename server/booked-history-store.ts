@@ -1,5 +1,10 @@
-import fs from "node:fs";
-import path from "node:path";
+import {
+  isRemoteKvConfigured,
+  readDataFileTextSync,
+  remoteKvGetJson,
+  remoteKvSetJson,
+  writeDataAtomicSync,
+} from "./runtime-storage.ts";
 
 export type BookedHistoryPageKey =
   | "tipstar"
@@ -75,38 +80,68 @@ const VALID_PAGE_KEYS = new Set<BookedHistoryPageKey>([
   "virtual-desk",
 ]);
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
-const HISTORY_FILE = path.join(DATA_DIR, "booked-history.json");
+const HISTORY_FILE_NAME = "booked-history.json";
+const KV_KEY = "acepredict:booked-history:v1";
 const MAX_STORED_RECORDS = 10000;
 
 let loaded = false;
+let remoteHydrated = false;
+let remoteHydrateInFlight: Promise<void> | null = null;
 const historyMap = new Map<string, BookedTradeRecord>();
+
+function ingestRecords(records: BookedTradeRecord[]): void {
+  for (const rec of records) {
+    if (rec && typeof rec.id === "string" && rec.id && VALID_PAGE_KEYS.has(rec.pageKey)) {
+      historyMap.set(rec.id, rec);
+    }
+  }
+}
 
 function ensureLoaded(): void {
   if (loaded) return;
   loaded = true;
   try {
-    if (!fs.existsSync(HISTORY_FILE)) return;
-    const raw = fs.readFileSync(HISTORY_FILE, "utf8");
-    if (!raw.trim()) return;
+    const raw = readDataFileTextSync(HISTORY_FILE_NAME);
+    if (!raw) return;
     const parsed = JSON.parse(raw) as { records?: BookedTradeRecord[] };
     if (Array.isArray(parsed.records)) {
-      for (const rec of parsed.records) {
-        if (rec && typeof rec.id === "string" && rec.id && VALID_PAGE_KEYS.has(rec.pageKey)) {
-          historyMap.set(rec.id, rec);
-        }
-      }
+      ingestRecords(parsed.records);
     }
   } catch (err) {
     console.warn("[BookedHistory] Could not read booked-history.json:", err);
   }
 }
 
+export async function hydrateBookedHistoryStore(forceRemote = false): Promise<void> {
+  ensureLoaded();
+  if (!isRemoteKvConfigured()) return;
+  if (remoteHydrated && !forceRemote) return;
+  if (remoteHydrateInFlight && !forceRemote) {
+    await remoteHydrateInFlight;
+    return;
+  }
+  let task: Promise<void> | null = null;
+  task = (async () => {
+    try {
+      const remote = await remoteKvGetJson<{ records?: BookedTradeRecord[] }>(KV_KEY);
+      if (Array.isArray(remote?.records)) {
+        ingestRecords(remote.records);
+      }
+      remoteHydrated = true;
+    } catch (err) {
+      console.warn("[BookedHistory] Failed remote KV hydration:", err);
+    } finally {
+      if (remoteHydrateInFlight === task) remoteHydrateInFlight = null;
+    }
+  })();
+  remoteHydrateInFlight = task;
+  await task;
+}
+
+let pendingRemoteWrite: Promise<void> | null = null;
+
 function flushToDisk(): void {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
     const records = Array.from(historyMap.values()).sort(
       (a, b) => b.bookedAtMs - a.bookedAtMs,
     );
@@ -117,13 +152,25 @@ function flushToDisk(): void {
         historyMap.set(rec.id, rec);
       }
     }
-    fs.writeFileSync(
-      HISTORY_FILE,
-      JSON.stringify({ updatedAt: new Date().toISOString(), records }, null, 2),
-      "utf8",
-    );
+    const payload = { updatedAt: new Date().toISOString(), records };
+    writeDataAtomicSync(HISTORY_FILE_NAME, JSON.stringify(payload, null, 2));
+    if (isRemoteKvConfigured()) {
+      const task = remoteKvSetJson(KV_KEY, payload)
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          if (pendingRemoteWrite === task) pendingRemoteWrite = null;
+        });
+      pendingRemoteWrite = task;
+    }
   } catch (err) {
     console.warn("[BookedHistory] Could not persist booked-history.json:", err);
+  }
+}
+
+export async function awaitBookedHistoryFlush(): Promise<void> {
+  if (pendingRemoteWrite) {
+    await pendingRemoteWrite;
   }
 }
 

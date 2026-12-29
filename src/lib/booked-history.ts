@@ -86,7 +86,7 @@ export const PAGE_KEY_LABELS: Record<BookedHistoryPageKey, string> = {
   "combo-edge": "COMBO-EDGE-DESK",
   "corners-cards": "CORNERS-CARDS-DESK",
   "bankroll-ledger": "BANKROLL-LEDGER",
-  "virtual-desk": "VIRTUAL LAB",
+  "virtual-desk": "PAWA LAB",
 };
 
 export function resolvePageKeyFromLabel(label: string): BookedHistoryPageKey {

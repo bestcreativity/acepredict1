@@ -1,5 +1,12 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from "firebase/auth";
 import {
   collection,
   deleteDoc,
@@ -13,6 +20,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  setLogLevel,
   where,
   type Unsubscribe,
 } from "firebase/firestore";
@@ -21,6 +29,11 @@ import type { BookedTradeRecord } from "./booked-history";
 import type { SettlementStatus, TradeSettlementRecord } from "./ledger-api";
 
 const app = initializeApp(firebaseConfig);
+
+// Prevent transient WebChannel/network reconnect logs from flooding console.error;
+// operational errors are still surfaced via handleFirestoreError and cloudError state.
+setLogLevel("silent");
+
 function createFirestoreDb() {
   if (typeof window === "undefined") {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -29,8 +42,7 @@ function createFirestoreDb() {
     return initializeFirestore(
       app,
       {
-        experimentalForceLongPolling: true,
-        experimentalLongPollingOptions: { timeoutSeconds: 25 },
+        experimentalAutoDetectLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId,
     );
@@ -38,8 +50,24 @@ function createFirestoreDb() {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 }
+function createFirebaseAuth() {
+  if (typeof window === "undefined") {
+    return getAuth(app);
+  }
+  try {
+    // Avoid attaching browserPopupRedirectResolver eagerly on page load so Firebase
+    // does not ping the hidden /__/auth/iframe on slow mobile networks or iframes
+    // and trigger unhandled auth/network-request-failed rejections.
+    return initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
 export const db = createFirestoreDb();
-export const auth = getAuth(app);
+export const auth = createFirebaseAuth();
+export const authPopupResolver = browserPopupRedirectResolver;
 export const googleProvider = new GoogleAuthProvider();
 
 export enum OperationType {
@@ -94,6 +122,34 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+async function verifyFirestoreConfigReachable(): Promise<boolean> {
+  if (
+    !firebaseConfig?.projectId ||
+    !firebaseConfig?.apiKey ||
+    !firebaseConfig?.firestoreDatabaseId ||
+    firebaseConfig.projectId === "remixed-project-id"
+  ) {
+    return false;
+  }
+  try {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseConfig.projectId,
+    )}/databases/${encodeURIComponent(
+      firebaseConfig.firestoreDatabaseId,
+    )}/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    const res = await fetch(url, { method: "GET" });
+    // 200 or 403 (PERMISSION_DENIED from firestore.rules) means project + database exist and are reachable.
+    // 400 (bad API key) or 404 (database not found) indicates an invalid Firebase configuration.
+    if (res.status === 400 || res.status === 404) {
+      return false;
+    }
+    return true;
+  } catch {
+    // Fetch network failure means device/network cannot reach Google right now, not invalid config.
+    return true;
+  }
+}
+
 async function testConnection(isRetry = false): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return;
@@ -114,15 +170,24 @@ async function testConnection(isRetry = false): Promise<void> {
       await testConnection(true);
       return;
     }
-    console.error("Please check your Firebase configuration.");
+    const configValid = await verifyFirestoreConfigReachable();
+    if (!configValid) {
+      console.error("Please check your Firebase configuration.");
+    }
   }
 }
 
 if (typeof window !== "undefined") {
-  void testConnection();
-  window.addEventListener("online", () => {
-    void testConnection(true);
-  }, { once: true });
+  window.setTimeout(() => {
+    void testConnection();
+  }, 600);
+  window.addEventListener(
+    "online",
+    () => {
+      void testConnection(true);
+    },
+    { once: true },
+  );
 }
 
 export async function ensureUserProfileDoc(uid: string): Promise<void> {

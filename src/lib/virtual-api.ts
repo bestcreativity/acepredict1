@@ -31,6 +31,39 @@ export interface VirtualSettledMatch {
   htFtCode: HtFtCode;
   isComeback: boolean;
   isLeadLost: boolean;
+  poissonModel?: VirtualPoissonModel;
+  preMatchTraits?: VirtualPreMatchTraits;
+  preOdds1X2?: { home: number; draw: number; away: number } | null;
+  preOddsDc?: { dc1X: number; dcX2: number; dc12: number } | null;
+  preOddsO15?: { over: number; under: number } | null;
+  preOddsO25?: { over: number; under: number } | null;
+  preOddsO35?: { over: number; under: number } | null;
+  preOddsBtts?: { yes: number; no: number } | null;
+  fullOddsBest100?: FullOddsTwinPick | null;
+  tttPicks?: Partial<Record<TttMethodId, FullOddsTwinPick>> | null;
+}
+
+export type TttMethodId =
+  | "mirrored"
+  | "knn90"
+  | "fair"
+  | "shape"
+  | "context"
+  | "edge";
+
+export interface FullOddsTwinPick {
+  marketId: PreMatchPatternId;
+  marketLabel: string;
+  twinCount: number;
+  hitCount?: number;
+  hitRatePct: number;
+  other100Markets: string[];
+  avgGoals: number;
+  sampleFixtures: string[];
+  edgePct?: number;
+  impliedPct?: number;
+  methodNote?: string;
+  confluenceCount?: number;
 }
 
 export interface VirtualHtFtPrice {
@@ -121,7 +154,95 @@ export interface VirtualUpcomingMatch {
   thesis: string;
   poissonModel?: VirtualPoissonModel;
   preMatchTraits?: VirtualPreMatchTraits;
+  fullOddsBest100?: FullOddsTwinPick | null;
+  tttPicks?: Partial<Record<TttMethodId, FullOddsTwinPick>> | null;
+  marketTwinPicks?: Partial<Record<PreMatchPatternId, FullOddsTwinPick>> | null;
+  extraMarkets?: ExtraMarketGroup[];
+  marketMoves?: Record<string, number>;
 }
+
+export type ExtraMarketGroupId =
+  | "dnb"
+  | "eu_hcp"
+  | "ah"
+  | "ou_extra"
+  | "first_goal"
+  | "correct_score"
+  | "home_total"
+  | "away_total"
+  | "odd_even"
+  | "ht_1x2"
+  | "ht_dc"
+  | "ht_ou"
+  | "ht_hcp"
+  | "exact_goals"
+  | "home_exact"
+  | "away_exact"
+  | "high_half"
+  | "team_to_score"
+  | "combo_1x2_ou"
+  | "win_o25"
+  | "win_u25"
+  | "win_o15"
+  | "win_u15";
+
+export interface BangMarketRef {
+  marketId: string;
+  outcomeId: string;
+  specifiers?: string;
+}
+
+export interface ExtraMarketOutcome {
+  key: string;
+  label: string;
+  odds: number;
+  impliedPct: number;
+  modelProbPct: number;
+  fairOdds: number;
+  edgePct: number;
+  histPct?: number | null;
+  line?: string;
+  bangRef?: BangMarketRef;
+}
+
+export interface ExtraMarketGroup {
+  id: ExtraMarketGroupId;
+  label: string;
+  outcomes: ExtraMarketOutcome[];
+}
+
+export type ExtraMarketTabId = "all_edge" | ExtraMarketGroupId;
+
+export const EXTRA_MARKET_TABS: Array<{
+  id: ExtraMarketTabId;
+  label: string;
+  shortDesc: string;
+}> = [
+  { id: "all_edge", label: "All Value (+Edge)", shortDesc: "Top positive-edge picks across all Bangbet extra markets" },
+  { id: "correct_score", label: "Correct Score", shortDesc: "Correct final scoreline (0:0 to 3:3 + Other 4+)" },
+  { id: "win_o25", label: "Win & O2.5", shortDesc: "Home or Away Win + Over 2.5 Goals" },
+  { id: "win_u25", label: "Win & U2.5", shortDesc: "Home or Away Win + Under 2.5 Goals" },
+  { id: "win_o15", label: "Win & O1.5", shortDesc: "Home or Away Win + Over 1.5 Goals" },
+  { id: "win_u15", label: "Win & U1.5", shortDesc: "Home or Away Win + Under 1.5 Goals" },
+  { id: "combo_1x2_ou", label: "1X2 & O/U", shortDesc: "All 1/X/2 + Over/Under 1.5 & 2.5 combos" },
+  { id: "dnb", label: "DNB", shortDesc: "Draw No Bet (push on draw)" },
+  { id: "eu_hcp", label: "3W Hcp", shortDesc: "European 3-Way Handicap (0:1, 0:2, 1:0, etc.)" },
+  { id: "ah", label: "Asian Hcp", shortDesc: "Asian Handicap (quarter & integer lines)" },
+  { id: "ou_extra", label: "O/U Extra", shortDesc: "Extra Total Goals lines (2.75, 3, 4.5, etc.)" },
+  { id: "first_goal", label: "1st Goal", shortDesc: "Team to score 1st goal (or none)" },
+  { id: "home_total", label: "Home O/U", shortDesc: "Home team total goals Over/Under" },
+  { id: "away_total", label: "Away O/U", shortDesc: "Away team total goals Over/Under" },
+  { id: "odd_even", label: "Odd/Even", shortDesc: "Total goals Odd or Even" },
+  { id: "ht_1x2", label: "1H 1X2", shortDesc: "1st Half match winner or draw" },
+  { id: "ht_dc", label: "1H DC", shortDesc: "1st Half Double Chance (1X, 12, X2)" },
+  { id: "ht_ou", label: "1H O/U", shortDesc: "1st Half Total Goals Over/Under" },
+  { id: "ht_hcp", label: "1H Hcp", shortDesc: "1st Half Asian Handicap" },
+  { id: "exact_goals", label: "Exact Goals", shortDesc: "Total match exact goals (0 to 6+)" },
+  { id: "home_exact", label: "Home Exact", shortDesc: "Home team exact goals (0 to 4+)" },
+  { id: "away_exact", label: "Away Exact", shortDesc: "Away team exact goals (0 to 4+)" },
+  { id: "high_half", label: "High Half", shortDesc: "Highest scoring half (1H / 2H / Equal)" },
+  { id: "team_to_score", label: "Team Score", shortDesc: "Which team scores (None / Home / Away / Both)" },
+];
 
 export interface VirtualPreMatchTraits {
   combTot: number;
@@ -134,17 +255,35 @@ export interface VirtualPreMatchTraits {
   leagueComebackPct: number;
   homeMatches: number;
   awayMatches: number;
+  combO35?: number;
+  combO25?: number;
+  combGG?: number;
+  lgDrawPct?: number;
 }
 
 export type PreMatchPatternId =
-  | "over25"
-  | "over35"
-  | "comeback"
-  | "draw"
+  | "1x2"
+  | "dc12"
   | "btts"
+  | "ng"
+  | "over15"
+  | "under15"
+  | "over25"
+  | "under25"
+  | "over35"
+  | "under35"
+  | "draw"
   | "htft11"
   | "htft22"
-  | "under15";
+  | "htftx1"
+  | "htftx2"
+  | "htftxx"
+  | "htft1x"
+  | "htft2x"
+  | "htft12"
+  | "htft21"
+  | "comeback"
+  | "cap";
 
 export interface VirtualPreMatchPatternTrait {
   key: string;
@@ -198,6 +337,546 @@ export interface VirtualPoissonModel {
   bestHtFtCode: HtFtCode;
   bestHtFtPct: number;
 }
+
+export const MARKET_TARGET_COUNT = 20;
+
+export function get1X2Pick(pm: VirtualPoissonModel | undefined): {
+  code: "1" | "X" | "2";
+  label: string;
+  probPct: number;
+} | null {
+  if (!pm) return null;
+  if (pm.p1 >= pm.p2) {
+    return { code: "1", label: "Home (1)", probPct: pm.p1 };
+  }
+  return { code: "2", label: "Away (2)", probPct: pm.p2 };
+}
+
+export function getMarketWinProbPct(
+  pm: VirtualPoissonModel | undefined,
+  outcome: PreMatchPatternId,
+): number | null {
+  if (!pm) return null;
+  switch (outcome) {
+    case "over15":
+      return pm.pOver15;
+    case "under15":
+      return pm.pUnder15;
+    case "over25":
+      return pm.pOver25;
+    case "under25":
+      return pm.pUnder25;
+    case "over35":
+      return pm.pOver35;
+    case "under35":
+      return pm.pUnder35;
+    case "btts":
+      return pm.pBttsYes;
+    case "ng":
+      return pm.pBttsNo;
+    case "draw":
+      return pm.pX;
+    case "dc12":
+      return pm.p12;
+    case "1x2":
+      return Math.max(pm.p1, pm.pX, pm.p2);
+    case "comeback": {
+      const p12 = pm.htFtProbs?.["1/2"] ?? 0;
+      const p21 = pm.htFtProbs?.["2/1"] ?? 0;
+      return Math.min(99, Math.round((p12 + p21) * 10) / 10);
+    }
+    case "cap": {
+      const p12 = pm.htFtProbs?.["1/2"] ?? 0;
+      const p21 = pm.htFtProbs?.["2/1"] ?? 0;
+      return Math.max(0, Math.min(99.9, Math.round((100 - (p12 + p21)) * 10) / 10));
+    }
+    case "htft11":
+      return pm.htFtProbs?.["1/1"] ?? 0;
+    case "htft1x":
+      return pm.htFtProbs?.["1/X"] ?? 0;
+    case "htft12":
+      return pm.htFtProbs?.["1/2"] ?? 0;
+    case "htftx1":
+      return pm.htFtProbs?.["X/1"] ?? 0;
+    case "htftxx":
+      return pm.htFtProbs?.["X/X"] ?? 0;
+    case "htftx2":
+      return pm.htFtProbs?.["X/2"] ?? 0;
+    case "htft21":
+      return pm.htFtProbs?.["2/1"] ?? 0;
+    case "htft2x":
+      return pm.htFtProbs?.["2/X"] ?? 0;
+    case "htft22":
+      return pm.htFtProbs?.["2/2"] ?? 0;
+    default:
+      return null;
+  }
+}
+
+function quantile(values: number[], q: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.max(0, Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1))));
+  return sorted[idx];
+}
+
+export interface MarketSelectorContext {
+  leagueName?: string;
+  odds1X2?: { home: number; draw: number; away: number } | null;
+  dc12?: number | null;
+  over15?: number | null;
+  over25?: number | null;
+  over35?: number | null;
+  bttsYes?: number | null;
+}
+
+export interface MarketSelectorOptions<T> {
+  bangProfile?: boolean;
+  getContext?: (item: T) => MarketSelectorContext | undefined;
+}
+
+function bangIsWorldNations(leagueName?: string): boolean {
+  return /world|nation/i.test(leagueName ?? "");
+}
+
+function bangIsCupTier(leagueName?: string): boolean {
+  return /world|nation|euro|asian/i.test(leagueName ?? "");
+}
+
+function bangIsAsianCup(leagueName?: string): boolean {
+  return /asian/i.test(leagueName ?? "");
+}
+
+export function selectMarketMatches<T>(
+  items: T[],
+  getId: (item: T) => string,
+  getModel: (item: T) => VirtualPoissonModel | undefined,
+  outcome: PreMatchPatternId,
+  limit = MARKET_TARGET_COUNT,
+  opts?: MarketSelectorOptions<T>,
+): T[] {
+  const withModel = items.filter((item) => Boolean(getModel(item)));
+  if (withModel.length === 0) return [];
+  const bangProfile = Boolean(opts?.bangProfile);
+  const ctxOf = (item: T) => opts?.getContext?.(item);
+
+  const models = withModel.map((i) => getModel(i)!);
+  const medX = quantile(models.map((m) => m.pX), 0.5);
+  const med12 = quantile(models.map((m) => m.p12), 0.5);
+  const medGG = quantile(models.map((m) => m.pBttsYes), 0.5);
+  const medO15 = quantile(models.map((m) => m.pOver15), 0.5);
+  const medO25 = quantile(models.map((m) => m.pOver25), 0.5);
+  const medO35 = quantile(models.map((m) => m.pOver35), 0.5);
+  const medX1 = quantile(models.map((m) => m.htFtProbs?.["X/1"] ?? 0), 0.5);
+  const medX2 = quantile(models.map((m) => m.htFtProbs?.["X/2"] ?? 0), 0.5);
+  const medXX = quantile(models.map((m) => m.htFtProbs?.["X/X"] ?? 0), 0.5);
+  const med1X = quantile(models.map((m) => m.htFtProbs?.["1/X"] ?? 0), 0.5);
+  const med2X = quantile(models.map((m) => m.htFtProbs?.["2/X"] ?? 0), 0.5);
+  const med12ht = quantile(models.map((m) => m.htFtProbs?.["1/2"] ?? 0), 0.5);
+  const med21ht = quantile(models.map((m) => m.htFtProbs?.["2/1"] ?? 0), 0.5);
+  const cbVals = models.map((m) => (m.htFtProbs?.["1/2"] ?? 0) + (m.htFtProbs?.["2/1"] ?? 0));
+  const medCb = quantile(cbVals, 0.5);
+  const p70Cb = quantile(cbVals, 0.7);
+
+  const isDrawCandidate = (m: VirtualPoissonModel) =>
+    Math.abs(m.p1 - m.p2) <= 13 && m.pX >= Math.max(24.5, medX);
+
+  const cbSet = new Set(
+    withModel
+      .filter((i) => {
+        const m = getModel(i)!;
+        const cb = (m.htFtProbs?.["1/2"] ?? 0) + (m.htFtProbs?.["2/1"] ?? 0);
+        return cb >= p70Cb && cb > medCb;
+      })
+      .sort((a, b) => {
+        const pa = getMarketWinProbPct(getModel(a), "comeback") ?? 0;
+        const pb = getMarketWinProbPct(getModel(b), "comeback") ?? 0;
+        return pb - pa;
+      })
+      .slice(0, limit)
+      .map(getId),
+  );
+
+  if (outcome === "comeback") {
+    return withModel
+      .filter((i) => cbSet.has(getId(i)))
+      .sort((a, b) => {
+        const pa = getMarketWinProbPct(getModel(a), "comeback") ?? 0;
+        const pb = getMarketWinProbPct(getModel(b), "comeback") ?? 0;
+        return pb - pa;
+      });
+  }
+
+  if (outcome === "cap") {
+    return withModel
+      .filter((i) => {
+        const m = getModel(i)!;
+        const cb = (m.htFtProbs?.["1/2"] ?? 0) + (m.htFtProbs?.["2/1"] ?? 0);
+        return !cbSet.has(getId(i)) && cb <= medCb;
+      })
+      .sort((a, b) => {
+        const pa = getMarketWinProbPct(getModel(a), "cap") ?? 0;
+        const pb = getMarketWinProbPct(getModel(b), "cap") ?? 0;
+        return pb - pa;
+      })
+      .slice(0, Math.max(limit, Math.ceil(withModel.length * 0.55)));
+  }
+
+  if (outcome === "1x2") {
+    if (bangProfile) {
+      const score1X2 = (item: T): { score: number; tier: number } => {
+        const m = getModel(item)!;
+        const c = ctxOf(item);
+        const hOdd = c?.odds1X2?.home ?? 0;
+        const aOdd = c?.odds1X2?.away ?? 0;
+        const favOdd = hOdd > 1 && aOdd > 1 ? Math.min(hOdd, aOdd) : Math.max(hOdd, aOdd);
+        const isHome = m.p1 >= m.p2;
+        const sideOdd = isHome ? hOdd : aOdd;
+        const asian = bangIsAsianCup(c?.leagueName);
+        let s = (isHome ? m.p1 : m.p2) * 0.45;
+        let tier = 1;
+        if (isHome && hOdd >= 1.98 && hOdd <= 2.55 && (aOdd <= 0 || hOdd <= aOdd)) {
+          s += 34; // Verified +11.7% ROI bucket on Bangbet
+          tier = 3;
+        } else if (asian && favOdd > 1 && favOdd <= 2.35) {
+          s += 26; // Verified +8.2% ROI bucket in Asian Cup
+          tier = 3;
+        } else if (favOdd > 1 && favOdd < 1.50 && (isHome ? m.p1 : m.p2) >= 62) {
+          s += 16; // Verified +0.2% ROI heavy favorite
+          tier = 2;
+        } else if (sideOdd >= 1.50 && sideOdd <= 1.97) {
+          s -= 26; // Mid-fav trap (-12.5% ROI on Bangbet)
+          tier = 0;
+        } else if (isHome && m.p1 >= 46 && m.p1 >= m.p2 + 5) {
+          s += 8;
+          tier = 2;
+        }
+        if (bangIsCupTier(c?.leagueName)) s += 3;
+        return { score: s, tier };
+      };
+      const nonDraws = withModel.filter((item) => {
+        const m = getModel(item)!;
+        return Math.max(m.p1, m.p2) >= m.pX + 5;
+      });
+      const rankedPool = (nonDraws.length > 0 ? nonDraws : withModel)
+        .map((item) => ({ item, meta: score1X2(item) }))
+        .sort((a, b) => b.meta.tier - a.meta.tier || b.meta.score - a.meta.score);
+      const clean = rankedPool.filter((x) => x.meta.tier >= 2).map((x) => x.item);
+      const fallback = rankedPool.filter((x) => x.meta.tier < 2).map((x) => x.item);
+      return [...clean, ...fallback].slice(0, limit);
+    }
+
+    const home = withModel
+      .filter((i) => {
+        const m = getModel(i)!;
+        return m.p1 >= 49 && m.p1 >= m.p2 + 6 && m.p1 - m.pX >= 10;
+      })
+      .sort((a, b) => (getModel(b)?.p1 ?? 0) - (getModel(a)?.p1 ?? 0));
+    const away = withModel
+      .filter((i) => {
+        const m = getModel(i)!;
+        return m.p2 >= 47 && m.p2 >= m.p1 + 6 && m.p2 - m.pX >= 10;
+      })
+      .sort((a, b) => (getModel(b)?.p2 ?? 0) - (getModel(a)?.p2 ?? 0));
+
+    const half = Math.floor(limit / 2);
+    const chosenHome = home.slice(0, half);
+    const chosenAway = away.slice(0, limit - chosenHome.length);
+    const chosen = [...chosenHome, ...chosenAway];
+
+    if (chosen.length < limit) {
+      const used = new Set(chosen.map(getId));
+      const extras = [...home.slice(chosenHome.length), ...away.slice(chosenAway.length)]
+        .filter((i) => !used.has(getId(i)))
+        .sort((a, b) => (get1X2Pick(getModel(b))?.probPct ?? 0) - (get1X2Pick(getModel(a))?.probPct ?? 0));
+      chosen.push(...extras.slice(0, limit - chosen.length));
+    }
+
+    return chosen.sort((a, b) => (get1X2Pick(getModel(b))?.probPct ?? 0) - (get1X2Pick(getModel(a))?.probPct ?? 0));
+  }
+
+  const bangBonus = (item: T): number => {
+    if (!bangProfile) return 0;
+    const m = getModel(item)!;
+    const c = ctxOf(item);
+    const lg = c?.leagueName;
+    const hOdd = c?.odds1X2?.home ?? 0;
+    const aOdd = c?.odds1X2?.away ?? 0;
+    const favOdd = hOdd > 1 && aOdd > 1 ? Math.min(hOdd, aOdd) : 0;
+    switch (outcome) {
+      case "dc12":
+        return (bangIsCupTier(lg) ? 9 : 0) + (favOdd >= 1.95 ? 5 : 0) + (favOdd > 0 && favOdd <= 1.55 ? -4 : 0);
+      case "over15":
+        return (bangIsWorldNations(lg) ? 8 : 0) + (bangIsAsianCup(lg) ? 3 : 0);
+      case "over25":
+        return (bangIsWorldNations(lg) ? 9 : 0) + (c?.over25 && c.over25 <= 1.88 ? 2.5 : 0);
+      case "over35":
+        return bangIsWorldNations(lg) ? 6 : 0;
+      case "htft11":
+        return hOdd >= 1.98 && (aOdd <= 0 || hOdd <= aOdd) ? 10 : hOdd > 1 && hOdd <= 1.94 ? -8 : 0;
+      case "htft22":
+        return aOdd >= 1.98 && (hOdd <= 0 || aOdd <= hOdd) ? 5 : 0;
+      case "btts":
+        return bangIsWorldNations(lg) ? 4 : 0;
+      case "under25":
+        return bangIsWorldNations(lg) ? -8 : m.pUnder25 >= 58 ? 3 : 0;
+      default:
+        return 0;
+    }
+  };
+
+  const predicate = (item: T, m: VirtualPoissonModel): boolean => {
+    const h = m.htFtProbs ?? {};
+    const c = ctxOf(item);
+    const lg = c?.leagueName;
+    switch (outcome) {
+      case "draw":
+        return isDrawCandidate(m);
+      case "dc12":
+        if (bangProfile) {
+          return (
+            (bangIsCupTier(lg) && m.p12 >= 75) ||
+            (m.p12 >= Math.max(76, med12 - 0.5) && m.pX <= 24.5)
+          );
+        }
+        return !isDrawCandidate(m) && m.p12 >= med12 + 0.3 && Math.abs(m.p1 - m.p2) >= 10;
+      case "btts":
+        return m.pBttsYes >= Math.max(50, medGG + (bangProfile ? 0.5 : 1.5));
+      case "ng":
+        return m.pBttsYes <= medGG - 1.5 && m.pBttsYes < Math.max(50, medGG + 1.5);
+      case "over15":
+        if (bangProfile) return m.pOver15 >= Math.max(72, medO15 - (bangIsWorldNations(lg) ? 2 : 0));
+        return m.pOver15 >= medO15 + 1.5;
+      case "under15":
+        return m.pOver15 <= medO15 - 2.0;
+      case "over25":
+        if (bangProfile) return m.pOver25 >= Math.max(46, medO25 - (bangIsWorldNations(lg) ? 3 : 0));
+        return m.pOver25 >= Math.max(48, medO25 + 1.5);
+      case "under25":
+        return m.pOver25 <= medO25 - 1.5 && m.pOver25 < Math.max(48, medO25 + 1.5);
+      case "over35":
+        return m.pOver35 >= medO35 + (bangProfile ? 1.0 : 2.0);
+      case "under35":
+        return m.pOver35 <= medO35 - 2.0;
+      case "htft11":
+        if (bangProfile) {
+          return m.p1 >= m.p2 + 3 && (h["1/1"] ?? 0) >= 24 && (h["1/1"] ?? 0) > (h["2/2"] ?? 0);
+        }
+        return m.p1 > m.p2 + 8 && (h["1/1"] ?? 0) >= 28 && (h["1/1"] ?? 0) > (h["2/2"] ?? 0);
+      case "htft22":
+        return m.p2 > m.p1 + 8 && (h["2/2"] ?? 0) >= 24 && (h["2/2"] ?? 0) > (h["1/1"] ?? 0);
+      case "htftx1":
+        return m.p1 > m.p2 + 4 && (h["X/1"] ?? 0) >= medX1 + 0.8;
+      case "htftx2":
+        return m.p2 > m.p1 + 4 && (h["X/2"] ?? 0) >= medX2 + 0.8;
+      case "htftxx":
+        return Math.abs(m.p1 - m.p2) <= 14 && (h["X/X"] ?? 0) >= medXX + 0.8;
+      case "htft1x":
+        return m.p1 >= m.p2 && (h["1/X"] ?? 0) >= med1X + 0.35;
+      case "htft2x":
+        return m.p2 > m.p1 && (h["2/X"] ?? 0) >= med2X + 0.35;
+      case "htft12":
+        return m.p2 >= 24 && (h["1/2"] ?? 0) >= med12ht + 0.35;
+      case "htft21":
+        return m.p1 >= 32 && (h["2/1"] ?? 0) >= med21ht + 0.35;
+      default:
+        return true;
+    }
+  };
+
+  return withModel
+    .filter((i) => predicate(i, getModel(i)!))
+    .sort((a, b) => {
+      const pa = (getMarketWinProbPct(getModel(a), outcome) ?? -1) + bangBonus(a);
+      const pb = (getMarketWinProbPct(getModel(b), outcome) ?? -1) + bangBonus(b);
+      return pb - pa;
+    })
+    .slice(0, limit);
+}
+
+export function hasMarketSignal(
+  pm: VirtualPoissonModel | undefined,
+  outcome: PreMatchPatternId,
+): boolean {
+  return getMarketWinProbPct(pm, outcome) !== null;
+}
+
+export type TradingMarketTabId = "best" | "ttt" | PreMatchPatternId;
+
+export type TttSubTabId = "odds100" | TttMethodId;
+
+export const TTT_METHOD_TABS: Array<{
+  id: TttMethodId;
+  label: string;
+  shortDesc: string;
+}> = [
+  { id: "mirrored", label: "Mirrored Twins", shortDesc: "Direct + Home/Away flipped 100% twins" },
+  { id: "knn90", label: "90%+ Neighbors", shortDesc: "Weighted top-8 closest odds matches >=90%" },
+  { id: "fair", label: "Fair Margin-Free", shortDesc: "100% twins matched after removing margin" },
+  { id: "shape", label: "Market Shape", shortDesc: "Cross-market odds ratios >=90%" },
+  { id: "context", label: "Context Twins", shortDesc: "Odds twins in same league or round stage" },
+  { id: "edge", label: "Value Edge", shortDesc: "Draw & HT/FT twins beating implied %" },
+];
+
+export const TTT_SUB_TABS: Array<{
+  id: TttSubTabId;
+  label: string;
+  shortDesc: string;
+}> = [
+  { id: "odds100", label: "100% Odds", shortDesc: "100% Full-Odds Twins (>=3 prior exact matches)" },
+  ...TTT_METHOD_TABS,
+];
+
+export const BEST_PER_MARKET_LIMIT = 2;
+
+/** All markets included in BEST (excludes Draw, X/1, X/2, X/X, 1/X, 2/X, 1/2, 2/1, CB, CAP). */
+export const BEST_INCLUDED_MARKETS: PreMatchPatternId[] = [
+  "1x2",
+  "dc12",
+  "btts",
+  "ng",
+  "over15",
+  "under15",
+  "over25",
+  "under25",
+  "over35",
+  "under35",
+  "htft11",
+  "htft22",
+];
+
+export const BANG_BEST_MARKETS: PreMatchPatternId[] = [
+  "1x2",
+  "dc12",
+  "over15",
+  "over25",
+  "btts",
+  "htft11",
+  "over35",
+  "under25",
+  "ng",
+  "htft22",
+];
+
+export type BestPickFilter = "best" | "top1" | "top2";
+
+export interface BestMarketPick<T> {
+  item: T;
+  marketId: PreMatchPatternId;
+  rank: 1 | 2;
+}
+
+export function selectBestMarketPicks<T>(
+  items: T[],
+  getId: (item: T) => string,
+  getModel: (item: T) => VirtualPoissonModel | undefined,
+  filter: BestPickFilter = "best",
+  perMarketLimit = BEST_PER_MARKET_LIMIT,
+  opts?: MarketSelectorOptions<T>,
+): Array<BestMarketPick<T>> {
+  const picks: Array<BestMarketPick<T>> = [];
+  const seenIds = new Set<string>();
+  const marketOrder = opts?.bangProfile ? BANG_BEST_MARKETS : BEST_INCLUDED_MARKETS;
+
+  for (const marketId of marketOrder) {
+    const top = selectMarketMatches(items, getId, getModel, marketId, perMarketLimit, opts);
+    top.forEach((item, idx) => {
+      const rank = (idx + 1) as 1 | 2;
+      if (filter === "top1" && rank !== 1) return;
+      if (filter === "top2" && rank !== 2) return;
+      const id = getId(item);
+      if (seenIds.has(id)) return;
+      seenIds.add(id);
+      picks.push({ item, marketId, rank });
+    });
+  }
+
+  return picks;
+}
+
+export function selectBest100OddsPicks<T>(
+  items: T[],
+  getId: (item: T) => string,
+  getTwinPick: (item: T) => FullOddsTwinPick | null | undefined,
+  getModel: (item: T) => VirtualPoissonModel | undefined,
+): Array<{ item: T; pick: FullOddsTwinPick; rank: number }> {
+  const seenIds = new Set<string>();
+  const matched: Array<{ item: T; pick: FullOddsTwinPick; modelProb: number }> = [];
+
+  for (const item of items) {
+    const pick = getTwinPick(item);
+    if (!pick || pick.twinCount < 3 || pick.hitRatePct < 100) continue;
+    const id = getId(item);
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    matched.push({
+      item,
+      pick,
+      modelProb: getMarketWinProbPct(getModel(item), pick.marketId) ?? 0,
+    });
+  }
+
+  matched.sort(
+    (a, b) =>
+      b.pick.twinCount - a.pick.twinCount ||
+      b.modelProb - a.modelProb ||
+      b.pick.other100Markets.length - a.pick.other100Markets.length,
+  );
+
+  return matched.map((entry, idx) => ({
+    item: entry.item,
+    pick: entry.pick,
+    rank: idx + 1,
+  }));
+}
+
+export function selectTttMethodPicks<T>(
+  items: T[],
+  getId: (item: T) => string,
+  getTttPicks: (item: T) => Partial<Record<TttMethodId, FullOddsTwinPick>> | null | undefined,
+  methodId: TttMethodId,
+  getModel: (item: T) => VirtualPoissonModel | undefined,
+): Array<{ item: T; pick: FullOddsTwinPick; rank: number }> {
+  const seenIds = new Set<string>();
+  const matched: Array<{ item: T; pick: FullOddsTwinPick; modelProb: number }> = [];
+
+  for (const item of items) {
+    const map = getTttPicks(item);
+    const pick = map?.[methodId];
+    if (!pick || pick.twinCount < 1) continue;
+    const id = getId(item);
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    matched.push({
+      item,
+      pick,
+      modelProb: getMarketWinProbPct(getModel(item), pick.marketId) ?? 0,
+    });
+  }
+
+  matched.sort((a, b) => {
+    const ca = a.pick.confluenceCount ?? 1;
+    const cb = b.pick.confluenceCount ?? 1;
+    if (cb !== ca) return cb - ca;
+    if (methodId === "edge") {
+      const ae = (a.pick.edgePct ?? 0) * (a.pick.hitRatePct / 100);
+      const be = (b.pick.edgePct ?? 0) * (b.pick.hitRatePct / 100);
+      if (be !== ae) return be - ae;
+    }
+    return (
+      b.pick.hitRatePct - a.pick.hitRatePct ||
+      b.pick.twinCount - a.pick.twinCount ||
+      b.modelProb - a.modelProb
+    );
+  });
+
+  return matched.map((entry, idx) => ({
+    item: entry.item,
+    pick: entry.pick,
+    rank: idx + 1,
+  }));
+}
+
 
 export interface VirtualHtFtStatCell {
   code: HtFtCode;
@@ -680,6 +1359,65 @@ export interface VirtualRngBrain {
     llHtFt: number;
     signals: Array<{ label: string; setting: string; status: "kept" | "dropped"; note: string }>;
   };
+  deepForensics?: {
+    updatedAtIso: string;
+    matchedOddsCount: number;
+    summary: {
+      signalCount: number;
+      watchCount: number;
+      cleanCount: number;
+    };
+    liveCalibration: {
+      dixonColesRho: number;
+      activeRho: number;
+      homeBoostRatio: number;
+      htSharePct: number;
+      htHomeSharePct: number;
+      htAwaySharePct: number;
+      drawObsPct: number;
+      drawPoisPct: number;
+      drawGapPct: number;
+      roundPaceAr1: number;
+      avgOverroundPct: number;
+    };
+    angles: Array<{
+      id: string;
+      title: string;
+      metric: string;
+      baseline: string;
+      zScore: number;
+      status: "signal" | "watch" | "clean";
+      note: string;
+    }>;
+    lagAutocorr: Array<{
+      lag: number;
+      goalsCorr: number;
+      drawCorr: number;
+      o25Corr: number;
+      homeCorr: number;
+    }>;
+    leagueProfiles: Array<{
+      leagueId: string;
+      leagueName: string;
+      matches: number;
+      homeAvg: number;
+      awayAvg: number;
+      drawPct: number;
+      o25Pct: number;
+      ggPct: number;
+      comebackPct: number;
+      htSharePct: number;
+    }>;
+    driftHistory: Array<{
+      atIso: string;
+      matches: number;
+      matchedOdds: number;
+      fittedRho: number;
+      drawGapPct: number;
+      combinedLogLoss: number;
+      signalsFound: number;
+    }>;
+  };
 }
 
 export interface VirtualDeskResponse {
@@ -721,6 +1459,18 @@ export interface VirtualDeskResponse {
   upcomingMatches: VirtualUpcomingMatch[];
   comebackRadar: VirtualUpcomingMatch[];
   recentResults: VirtualSettledMatch[];
+  resultsMatchdays?: VirtualResultsMatchdaySummary[];
+  bookCalibration?: import("./bang-book100").BookCalibrationProfile;
+  book100Rounds?: import("./bang-book100").Book100RoundHistoryItem[];
+}
+
+export interface VirtualResultsMatchdaySummary {
+  key: string;
+  seasonId: string;
+  roundName: string;
+  label: string;
+  count: number;
+  startTimeIso: string;
 }
 
 export type VirtualMarketOption =
@@ -1431,7 +2181,7 @@ async function fetchJsonWithRetry<T>(
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient =
         msg === "Failed to fetch" ||
-        /network|timeout|abort|load failed|fetch|incomplete response/i.test(msg);
+        /network|timeout|timed out|abort|load failed|fetch|incomplete response/i.test(msg);
       if (isTransient && attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         continue;
@@ -1480,6 +2230,16 @@ export async function bookVirtualDeskPicks(payload: {
   eventIds?: string[];
   customSelections?: Array<{ eventId: string; marketKey: VirtualMarketOption }>;
   sourceLabel?: string;
+  book100Meta?: {
+    roundId: string;
+    roundName: string;
+    startTimeIso: string;
+    winProbPct: number;
+    mode: import("./bang-book100").Book100Mode;
+    targetOdds: import("./bang-book100").BookOddsTarget;
+    legs?: import("./bang-api").BangBookSelectionInput[];
+    totalOdds?: number;
+  };
 }): Promise<VirtualBookingResponse> {
   return fetchJsonWithRetry<VirtualBookingResponse>(
     "/api/virtual-desk/book",
@@ -1503,5 +2263,18 @@ export async function gradeVirtualTickets(
       body: JSON.stringify({ records }),
     },
     "Grading request failed",
+  );
+}
+
+export async function fetchVirtualResultsMatchday(matchdayKey: string): Promise<{
+  matchdayKey: string;
+  matchdays: VirtualResultsMatchdaySummary[];
+  matches: VirtualSettledMatch[];
+}> {
+  const qs = matchdayKey ? `?matchday=${encodeURIComponent(matchdayKey)}` : "";
+  return fetchJsonWithRetry(
+    `/api/virtual-desk/results-history${qs}`,
+    undefined,
+    "Failed to load matchday results",
   );
 }

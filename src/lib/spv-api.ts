@@ -1,4 +1,9 @@
-import type { VirtualPreMatchPattern, VirtualUpcomingMatch } from "@/lib/virtual-api";
+import type {
+  FullOddsTwinPick,
+  TttMethodId,
+  VirtualPreMatchPattern,
+  VirtualUpcomingMatch,
+} from "@/lib/virtual-api";
 
 export interface SpvSettledMatch {
   eventId: string;
@@ -7,6 +12,8 @@ export interface SpvSettledMatch {
   regionName: string;
   homeTeam: string;
   awayTeam: string;
+  roundId?: string;
+  roundName?: string;
   estimateStartTime: number;
   capturedAtIso: string;
   htHome: number;
@@ -20,6 +27,16 @@ export interface SpvSettledMatch {
   totalGoals: number;
   over25: boolean;
   btts: boolean;
+  preOdds1X2?: { home: number; draw: number; away: number } | null;
+  preOddsDc?: { dc1X: number; dcX2: number; dc12: number } | null;
+  preOddsO15?: { over: number; under: number } | null;
+  preOddsOu25?: { over: number; under: number } | null;
+  preOddsO35?: { over: number; under: number } | null;
+  preOddsBtts?: { yes: number; no: number } | null;
+  poissonModel?: import("./virtual-api").VirtualPoissonModel;
+  preMatchTraits?: import("./virtual-api").VirtualPreMatchTraits;
+  fullOddsBest100?: FullOddsTwinPick | null;
+  tttPicks?: Partial<Record<TttMethodId, FullOddsTwinPick>> | null;
 }
 
 export interface SpvLiveMatch {

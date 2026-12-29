@@ -1,45 +1,31 @@
 import { type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Clock, Cpu, Globe, Layers, Radio, Shield, Zap } from "lucide-react";
+import { Clock, Zap } from "lucide-react";
 import { PWAInstallButton } from "@/components/pwa/PWAInstallControls";
 
-export type AppNavRoute =
-  | "virtual-desk"
-  | "pawa-2"
-  | "spv-lab"
-  | "spv-lab-1"
-  | "bja-lab"
-  | "bang-lab"
-  | "betgram";
+export type AppNavRoute = "virtual-desk" | "bang-lab";
 
 interface TradingHeaderProps {
   activeRoute: AppNavRoute;
   primaryAction?: ReactNode;
+  hideInstallButton?: boolean;
 }
 
 const NAV_ITEMS: Array<{
   id: AppNavRoute;
-  to:
-    | "/virtual-desk"
-    | "/pawa-2"
-    | "/spv-lab"
-    | "/spv-lab-1"
-    | "/bja-lab"
-    | "/bang-lab"
-    | "/betgram";
+  to: "/virtual-desk" | "/bang-lab";
   label: string;
   mobileLabel: string;
 }> = [
-  { id: "virtual-desk", to: "/virtual-desk", label: "VIRTUAL LAB", mobileLabel: "Virtual" },
-  { id: "pawa-2", to: "/pawa-2", label: "PAWA 2", mobileLabel: "Pawa 2" },
-  { id: "spv-lab", to: "/spv-lab", label: "SPV LAB", mobileLabel: "SPV" },
-  { id: "spv-lab-1", to: "/spv-lab-1", label: "SPV LAB-1", mobileLabel: "SPV-1" },
-  { id: "bja-lab", to: "/bja-lab", label: "BJA LAB", mobileLabel: "BJA" },
-  { id: "bang-lab", to: "/bang-lab", label: "BANG LAB", mobileLabel: "Bang" },
-  { id: "betgram", to: "/betgram", label: "BG LIVE", mobileLabel: "BG" },
+  { id: "virtual-desk", to: "/virtual-desk", label: "PAWA LAB", mobileLabel: "Pawa Lab" },
+  { id: "bang-lab", to: "/bang-lab", label: "BANG LAB", mobileLabel: "Bang Lab" },
 ];
 
-export function TradingHeader({ activeRoute, primaryAction }: TradingHeaderProps) {
+export function TradingHeader({
+  activeRoute,
+  primaryAction,
+  hideInstallButton = false,
+}: TradingHeaderProps) {
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-[#2B3139] bg-[#0B0E11]/95 backdrop-blur-md">
@@ -106,9 +92,11 @@ export function TradingHeader({ activeRoute, primaryAction }: TradingHeaderProps
 
           {/* Zone 3: Primary Action */}
           <div className="flex shrink-0 items-center gap-2">
-            <div className="lg:hidden">
-              <PWAInstallButton variant="compact" />
-            </div>
+            {!hideInstallButton ? (
+              <div className="lg:hidden">
+                <PWAInstallButton variant="compact" />
+              </div>
+            ) : null}
             {primaryAction}
           </div>
         </div>
@@ -122,20 +110,7 @@ export function TradingHeader({ activeRoute, primaryAction }: TradingHeaderProps
         <div className="flex h-[60px] items-stretch overflow-x-auto">
           {NAV_ITEMS.map((item) => {
             const isActive = item.id === activeRoute;
-            const Icon =
-              item.id === "virtual-desk"
-                ? Clock
-                : item.id === "pawa-2"
-                  ? Shield
-                  : item.id === "spv-lab"
-                    ? Cpu
-                    : item.id === "spv-lab-1"
-                      ? Layers
-                      : item.id === "bja-lab"
-                        ? Radio
-                        : item.id === "bang-lab"
-                          ? Zap
-                          : Globe;
+            const Icon = item.id === "virtual-desk" ? Clock : Zap;
             return (
               <Link
                 key={item.id}

@@ -1,0 +1,365 @@
+{
+  "updatedAt": "2026-12-27T11:51:16.773Z",
+  "checkpoints": [
+    {
+      "atIso": "2026-12-26T17:53:35.580Z",
+      "matches": 1440,
+      "matchedOdds": 1440,
+      "fittedRho": 0.125,
+      "drawGapPct": -5.69,
+      "combinedLogLoss": 2.9528,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-26T17:54:03.650Z",
+      "matches": 1476,
+      "matchedOdds": 1476,
+      "fittedRho": 0.125,
+      "drawGapPct": -5.83,
+      "combinedLogLoss": 2.9379,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T04:00:10.222Z",
+      "matches": 1544,
+      "matchedOdds": 1544,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.86,
+      "combinedLogLoss": 2.9181,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T04:05:27.430Z",
+      "matches": 1572,
+      "matchedOdds": 1572,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.86,
+      "combinedLogLoss": 2.9178,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T04:07:29.478Z",
+      "matches": 1600,
+      "matchedOdds": 1600,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.83,
+      "combinedLogLoss": 2.9127,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T04:11:20.950Z",
+      "matches": 1640,
+      "matchedOdds": 1640,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.94,
+      "combinedLogLoss": 2.9075,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T05:50:43.796Z",
+      "matches": 1758,
+      "matchedOdds": 1758,
+      "fittedRho": 0.14,
+      "drawGapPct": -6.18,
+      "combinedLogLoss": 2.9224,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T05:51:58.735Z",
+      "matches": 1794,
+      "matchedOdds": 1794,
+      "fittedRho": 0.145,
+      "drawGapPct": -6.29,
+      "combinedLogLoss": 2.9331,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T05:53:13.933Z",
+      "matches": 1830,
+      "matchedOdds": 1830,
+      "fittedRho": 0.145,
+      "drawGapPct": -6.34,
+      "combinedLogLoss": 2.9413,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T05:54:28.487Z",
+      "matches": 1866,
+      "matchedOdds": 1866,
+      "fittedRho": 0.14,
+      "drawGapPct": -6.09,
+      "combinedLogLoss": 2.9454,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T05:56:59.126Z",
+      "matches": 1898,
+      "matchedOdds": 1898,
+      "fittedRho": 0.14,
+      "drawGapPct": -6.21,
+      "combinedLogLoss": 2.9485,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T05:59:52.673Z",
+      "matches": 1942,
+      "matchedOdds": 1942,
+      "fittedRho": 0.145,
+      "drawGapPct": -6.6,
+      "combinedLogLoss": 2.9551,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T09:58:07.812Z",
+      "matches": 1982,
+      "matchedOdds": 1982,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.92,
+      "combinedLogLoss": 2.9462,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T09:59:21.984Z",
+      "matches": 2018,
+      "matchedOdds": 2018,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.89,
+      "combinedLogLoss": 2.9571,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:00:37.242Z",
+      "matches": 2054,
+      "matchedOdds": 2054,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.88,
+      "combinedLogLoss": 2.9566,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:01:57.759Z",
+      "matches": 2084,
+      "matchedOdds": 2084,
+      "fittedRho": 0.145,
+      "drawGapPct": -6.01,
+      "combinedLogLoss": 2.9605,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T10:04:15.774Z",
+      "matches": 2114,
+      "matchedOdds": 2114,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.94,
+      "combinedLogLoss": 2.9662,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T10:06:56.502Z",
+      "matches": 2144,
+      "matchedOdds": 2144,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.86,
+      "combinedLogLoss": 2.976,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:18:32.237Z",
+      "matches": 2218,
+      "matchedOdds": 2218,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.63,
+      "combinedLogLoss": 2.9732,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:19:46.635Z",
+      "matches": 2254,
+      "matchedOdds": 2254,
+      "fittedRho": 0.125,
+      "drawGapPct": -5.4,
+      "combinedLogLoss": 2.9846,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:21:05.435Z",
+      "matches": 2290,
+      "matchedOdds": 2290,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.38,
+      "combinedLogLoss": 2.9843,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T10:34:46.515Z",
+      "matches": 2332,
+      "matchedOdds": 2332,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.47,
+      "combinedLogLoss": 3.0012,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T10:35:13.641Z",
+      "matches": 2368,
+      "matchedOdds": 2368,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.41,
+      "combinedLogLoss": 3.0006,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T10:35:27.584Z",
+      "matches": 2404,
+      "matchedOdds": 2404,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.58,
+      "combinedLogLoss": 3.0075,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T10:38:25.196Z",
+      "matches": 2436,
+      "matchedOdds": 2436,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.57,
+      "combinedLogLoss": 3.0151,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:09:53.902Z",
+      "matches": 2472,
+      "matchedOdds": 2472,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.69,
+      "combinedLogLoss": 3.0257,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:10:52.471Z",
+      "matches": 2508,
+      "matchedOdds": 2508,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.79,
+      "combinedLogLoss": 3.0347,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:12:25.946Z",
+      "matches": 2543,
+      "matchedOdds": 2543,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.92,
+      "combinedLogLoss": 3.0346,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:13:41.495Z",
+      "matches": 2579,
+      "matchedOdds": 2579,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.88,
+      "combinedLogLoss": 3.0422,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:15:42.743Z",
+      "matches": 2630,
+      "matchedOdds": 2630,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.86,
+      "combinedLogLoss": 3.0413,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T11:19:53.416Z",
+      "matches": 2674,
+      "matchedOdds": 2674,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.7,
+      "combinedLogLoss": 3.0262,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T11:23:38.441Z",
+      "matches": 2718,
+      "matchedOdds": 2718,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.67,
+      "combinedLogLoss": 3.0262,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-27T11:27:25.626Z",
+      "matches": 2752,
+      "matchedOdds": 2752,
+      "fittedRho": 0.13,
+      "drawGapPct": -5.7,
+      "combinedLogLoss": 3.0276,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:31:10.554Z",
+      "matches": 2786,
+      "matchedOdds": 2786,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.83,
+      "combinedLogLoss": 3.0316,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:33:41.008Z",
+      "matches": 2812,
+      "matchedOdds": 2812,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.84,
+      "combinedLogLoss": 3.0233,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:37:28.588Z",
+      "matches": 2850,
+      "matchedOdds": 2850,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.98,
+      "combinedLogLoss": 3.0224,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:39:58.986Z",
+      "matches": 2880,
+      "matchedOdds": 2880,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.92,
+      "combinedLogLoss": 3.0222,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:43:43.690Z",
+      "matches": 2924,
+      "matchedOdds": 2924,
+      "fittedRho": 0.135,
+      "drawGapPct": -5.87,
+      "combinedLogLoss": 3.027,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:47:30.626Z",
+      "matches": 2964,
+      "matchedOdds": 2964,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.97,
+      "combinedLogLoss": 3.0274,
+      "signalsFound": 2
+    },
+    {
+      "atIso": "2026-12-27T11:51:16.773Z",
+      "matches": 3000,
+      "matchedOdds": 3000,
+      "fittedRho": 0.14,
+      "drawGapPct": -5.95,
+      "combinedLogLoss": 3.0332,
+      "signalsFound": 2
+    }
+  ]
+}

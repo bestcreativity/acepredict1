@@ -1,5 +1,9 @@
-import fs from "node:fs";
-import path from "node:path";
+import {
+  isRemoteKvConfigured,
+  readDataFileTextSync,
+  remoteKvSetJson,
+  writeDataAtomicSync,
+} from "./runtime-storage.ts";
 import type {
   ScrapedPaidTip,
   TipsterMarketType,
@@ -75,8 +79,8 @@ export interface TrackerResponsePayload {
   checkedAt: string;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), "data");
-const TRACKER_FILE = path.join(DATA_DIR, "tipster-tracker.json");
+const TRACKER_FILE_NAME = "tipster-tracker.json";
+const TRACKER_KV_KEY = "acepredict:tipster-tracker:v1";
 const MAX_STORED_RECORDS = 700;
 
 let storeLoaded = false;
@@ -104,9 +108,8 @@ function ensureLoaded(): void {
   if (storeLoaded) return;
   storeLoaded = true;
   try {
-    if (!fs.existsSync(TRACKER_FILE)) return;
-    const raw = fs.readFileSync(TRACKER_FILE, "utf8");
-    if (!raw.trim()) return;
+    const raw = readDataFileTextSync(TRACKER_FILE_NAME);
+    if (!raw) return;
     const parsed = JSON.parse(raw) as { records?: TrackedTipsterPrediction[] };
     if (Array.isArray(parsed.records)) {
       for (const rec of parsed.records) {
@@ -129,9 +132,6 @@ function ensureLoaded(): void {
 
 function persistStore(): void {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
     const sorted = Array.from(storeMap.values()).sort(
       (a, b) => new Date(b.capturedAt).getTime() - new Date(a.capturedAt).getTime(),
     );
@@ -140,13 +140,11 @@ function persistStore(): void {
       storeMap.clear();
       for (const r of trimmed) storeMap.set(r.key, r);
     }
-    const tmpFile = `${TRACKER_FILE}.tmp`;
-    fs.writeFileSync(
-      tmpFile,
-      JSON.stringify({ updatedAt: new Date().toISOString(), records: trimmed }, null, 2),
-      "utf8",
-    );
-    fs.renameSync(tmpFile, TRACKER_FILE);
+    const payload = { updatedAt: new Date().toISOString(), records: trimmed };
+    writeDataAtomicSync(TRACKER_FILE_NAME, JSON.stringify(payload, null, 2));
+    if (isRemoteKvConfigured()) {
+      void remoteKvSetJson(TRACKER_KV_KEY, payload);
+    }
   } catch {
     // Non-fatal in read-only runtimes; in-memory store still stays active
   }
