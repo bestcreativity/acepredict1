@@ -11,7 +11,7 @@ import {
   type BookOddsTarget,
   type BookStrategyId,
   BOOK_ODDS_TARGETS,
-} from "./bang-book100";
+} from "./bang-book100.ts";
 import type { ShadowStrategyEntry } from "./paper-intel";
 import type { VirtualMarketOption, VirtualRngBrain, VirtualUpcomingMatch } from "./virtual-api";
 

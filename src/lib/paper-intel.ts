@@ -7,7 +7,7 @@ import {
   type BookCalibrationProfile,
   type BookOddsTarget,
   type BookStrategyId,
-} from "./bang-book100";
+} from "./bang-book100.ts";
 import type { PaperTradeRecord, PaperTraderProvider } from "./paper-autotrader";
 
 export interface ShadowStrategyEntry {

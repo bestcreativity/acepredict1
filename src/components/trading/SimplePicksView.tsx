@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Clock, Copy, Dices, ExternalLink, Play, Sparkles, Square, Ticket, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clock, Copy, Dices, ExternalLink, Play, ShieldCheck, Sparkles, Square, Ticket, Trash2 } from "lucide-react";
 import { RngBrainPanel } from "@/components/trading/RngBrainPanel";
 import {
   bookBangLabClient,
@@ -8,6 +8,7 @@ import {
 } from "@/lib/bang-api";
 import {
   buildBook100Plan,
+  buildSaferStepDownPlan,
   formatBookTargetLabel,
   getBookTargetSolveOdds,
   type Book100Mode,
@@ -15,6 +16,7 @@ import {
   type BookOddsTarget,
   BOOK_ODDS_TARGETS,
 } from "@/lib/bang-book100";
+import type { RoundQualityAssessment } from "@/lib/book-engine-audit";
 import {
   BEST_INCLUDED_MARKETS,
   EXTRA_MARKET_TABS,
@@ -966,6 +968,27 @@ export function SimplePicksView({
   const lastSeenBookedAtRef = useRef<string | null>(null);
   const isPawaBooking = bookingProvider === "pawa";
   const providerLabel = isPawaBooking ? "betPawa" : "Bangbet";
+  const [lastRoundQuality, setLastRoundQuality] = useState<RoundQualityAssessment | null>(null);
+  const [stepDownNote, setStepDownNote] = useState<string | null>(null);
+  const [skipWeakRounds, setSkipWeakRounds] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("ace_skip_weak_rounds");
+      return saved === null ? true : saved === "1";
+    } catch {
+      return true;
+    }
+  });
+  const toggleSkipWeakRounds = () => {
+    setSkipWeakRounds((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("ace_skip_weak_rounds", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const applyAutoBookSnapshot = useCallback(
     (data: {
@@ -1182,6 +1205,24 @@ export function SimplePicksView({
     setBookingError(null);
     setBookingResult(null);
     setPawaSlipResult(null);
+    setLastRoundQuality(null);
+    setStepDownNote(null);
+  };
+
+  const handleSaferStepDown = () => {
+    if (selectedLegsList.length === 0) return;
+    const result = buildSaferStepDownPlan(selectedLegsList, upcomingMatches, bookCalibration);
+    if (!result) return;
+    const nextMap: Record<string, BangBookSelectionInput> = {};
+    for (const l of result.legs) {
+      nextMap[l.matchId] = l;
+    }
+    setSelectedLegs(nextMap);
+    setLastRoundQuality(result.roundQuality);
+    setStepDownNote(result.summary);
+    setBookingResult(null);
+    setPawaSlipResult(null);
+    setBookingError(null);
   };
 
   const handleCopyBookingCode = async (code: string) => {
@@ -1383,6 +1424,7 @@ export function SimplePicksView({
 
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const plan = buildBook100Plan(upcomingMatches, {
+          provider: isPawaBooking ? "pawa" : "bang",
           nowMs: Date.now(),
           preferredRoundId: activeRoundId,
           excludedRoundIds,
@@ -1391,14 +1433,19 @@ export function SimplePicksView({
           mode: book100Mode,
           calibration: bookCalibration,
           rngBrain,
+          skipWeakRounds,
         });
 
         if (!plan || plan.legs.length === 0 || plan.totalOdds < minOdds) {
           lastError =
             lastError ??
-            `No simultaneous kickoff wave currently has ${minOdds}+ open odds. Wait for the next round.`;
+            (skipWeakRounds
+              ? `No non-SKIP wave currently has ${minOdds}+ open odds. Wait for the next round or turn off Skip Weak.`
+              : `No simultaneous kickoff wave currently has ${minOdds}+ open odds. Wait for the next round.`);
           break;
         }
+        setLastRoundQuality(plan.roundQuality ?? null);
+        setStepDownNote(null);
 
         const nextLegs: Record<string, BangBookSelectionInput> = {};
         for (const leg of plan.legs) {
@@ -1715,10 +1762,7 @@ export function SimplePicksView({
         const met = getOutcomeMetrics(m, marketId);
         const prob = getMarketWinProbPct(m.poissonModel, marketId) ?? 50;
         const mLabel = OUTCOME_LABEL_MAP[marketId] || marketId.toUpperCase();
-        const reason = [
-          `Poisson model probability ${prob.toFixed(1)}%`,
-          `Expected goals: ${m.poissonModel ? m.poissonModel.lambdaTotal.toFixed(2) : "--"}`,
-        ].filter(Boolean).join(" · ");
+        const reason = "";
         return {
           match: m,
           sourceMarket: marketId,
@@ -1745,10 +1789,7 @@ export function SimplePicksView({
       const met = getOutcomeMetrics(m, selectedOutcome);
       const prob = getMarketWinProbPct(m.poissonModel, selectedOutcome) ?? 50;
       const mLabel = OUTCOME_LABEL_MAP[selectedOutcome] || activeOutcomeTab.label;
-      const reason = [
-        `Poisson model probability ${prob.toFixed(1)}%`,
-        `Expected goals: ${m.poissonModel ? m.poissonModel.lambdaTotal.toFixed(2) : "--"}`,
-      ].filter(Boolean).join(" · ");
+      const reason = "";
       return {
         match: m,
         sourceMarket: selectedOutcome,
@@ -2010,48 +2051,6 @@ export function SimplePicksView({
                   <div className="inline-flex items-stretch rounded-lg border border-[#0ECB81]/60 bg-[#0B0E11] p-0.5 shadow-sm">
                     <button
                       type="button"
-                      onClick={() => void handleBookOddsTarget(activeBookTarget)}
-                      disabled={book100Busy || bookingBusy}
-                      title={`Auto-book ${formatBookTargetLabel(activeBookTarget)}+ odds simultaneous accumulator (${book100Mode === "big" ? "Big Odd Strategy" : "Low Odd Strategy"})`}
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#0ECB81]/20 px-2.5 py-1 text-xs font-bold text-[#0ECB81] transition-colors hover:bg-[#0ECB81] hover:text-[#0B0E11] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Ticket className="size-3.5" />
-                      <span>
-                        {bookingTargetBusy !== null
-                          ? `Booking ${formatBookTargetLabel(bookingTargetBusy)}...`
-                          : `Book ${formatBookTargetLabel(activeBookTarget)}`}
-                      </span>
-                    </button>
-                    <div className="mx-0.5 my-1 w-px bg-[#2B3139]" />
-                    <div className="inline-flex items-center gap-0.5 px-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleSelectBookMode("low")}
-                        className={`cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                          book100Mode === "low"
-                            ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                            : "text-[#848E9C] hover:text-[#EAECEF]"
-                        }`}
-                        title="Low Odd: Safe probability legs accumulating across simultaneous matches"
-                      >
-                        Low Odd
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSelectBookMode("big")}
-                        className={`cursor-pointer rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                          book100Mode === "big"
-                            ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs font-bold"
-                            : "text-[#848E9C] hover:text-[#EAECEF]"
-                        }`}
-                        title="Big Odd: Fewer legs with higher individual odds"
-                      >
-                        Big Odd
-                      </button>
-                    </div>
-                    <div className="mx-0.5 my-1 w-px bg-[#2B3139]" />
-                    <button
-                      type="button"
                       onClick={() => {
                         setBookOddsCollapseOpen((v) => !v);
                         setMarketsOpen(false);
@@ -2059,18 +2058,23 @@ export function SimplePicksView({
                         setExtraDrawerOpen(false);
                       }}
                       aria-expanded={bookOddsCollapseOpen}
-                      title="Toggle Book 1.50, 2, 5, 10, 20, 50, 100 odds menu"
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                      title="Open Book multipliers (1.50–100) and Low/Big Odd switcher"
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
                         bookOddsCollapseOpen
                           ? "bg-[#0ECB81] text-[#0B0E11]"
-                          : "text-[#0ECB81] hover:bg-[#0ECB81]/15"
+                          : "bg-[#0ECB81]/15 text-[#0ECB81] hover:bg-[#0ECB81]/25"
                       }`}
                     >
-                      <span>1.5–50</span>
+                      <Ticket className="size-3.5" />
+                      <span>
+                        {bookingTargetBusy !== null
+                          ? `Booking ${formatBookTargetLabel(bookingTargetBusy)}...`
+                          : `Book ${formatBookTargetLabel(activeBookTarget)}`}
+                      </span>
                       {bookOddsCollapseOpen ? (
-                        <ChevronUp className="size-3" />
+                        <ChevronUp className="size-3.5" />
                       ) : (
-                        <ChevronDown className="size-3" />
+                        <ChevronDown className="size-3.5" />
                       )}
                     </button>
                     <div className="mx-0.5 my-1 w-px bg-[#2B3139]" />
@@ -2105,12 +2109,12 @@ export function SimplePicksView({
                   </div>
 
                   {bookOddsCollapseOpen ? (
-                    <div className="w-full space-y-2 rounded-xl border border-[#0ECB81]/40 bg-[#0B0E11] p-3 shadow-md">
+                    <div className="w-full space-y-2.5 rounded-xl border border-[#0ECB81]/40 bg-[#0B0E11] p-3 shadow-md">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <Ticket className="size-3.5 text-[#0ECB81]" />
                           <span className="text-xs font-bold text-[#EAECEF]">
-                            Quick Book Multipliers
+                            Book {formatBookTargetLabel(activeBookTarget)} Multipliers
                           </span>
                           <span
                             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
@@ -2119,19 +2123,57 @@ export function SimplePicksView({
                                 : "bg-[#0ECB81]/15 text-[#0ECB81]"
                             }`}
                           >
-                            {book100Mode === "big" ? "Big Odd Strategy" : "Low Odd Strategy"}
-                          </span>
-                          <span className="text-[10.5px] text-[#848E9C]">
-                            Click any button to immediately book simultaneous kickoff matches
+                            {book100Mode === "big" ? "Big Odd" : "Low Odd"}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setBookOddsCollapseOpen(false)}
-                          className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
-                        >
-                          Close ✕
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectBookMode("low")}
+                              className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                                book100Mode === "low"
+                                  ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
+                                  : "text-[#848E9C] hover:text-[#EAECEF]"
+                              }`}
+                              title="Low Odd: Safe probability legs accumulating across simultaneous matches"
+                            >
+                              Low Odd
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectBookMode("big")}
+                              className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                                book100Mode === "big"
+                                  ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
+                                  : "text-[#848E9C] hover:text-[#EAECEF]"
+                              }`}
+                              title="Big Odd: Fewer legs with higher individual odds"
+                            >
+                              Big Odd
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={toggleSkipWeakRounds}
+                            title="Automatically skip SKIP-graded / high-draw waves before booking"
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-bold transition-colors ${
+                              skipWeakRounds
+                                ? "border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]"
+                                : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:text-[#EAECEF]"
+                            }`}
+                          >
+                            <ShieldCheck className="size-3" />
+                            <span>{skipWeakRounds ? "Skip Weak: ON" : "Skip Weak"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBookOddsCollapseOpen(false)}
+                            className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+                          >
+                            Close
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -2555,6 +2597,24 @@ export function SimplePicksView({
                     <span className="font-mono text-xs font-bold text-[#F0B90B]">
                       @{selectedCombinedOdds.toFixed(2)}
                     </span>
+                    {lastRoundQuality ? (
+                      <span
+                        title={lastRoundQuality.reasons.join(" · ")}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          lastRoundQuality.grade === "A"
+                            ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
+                            : lastRoundQuality.grade === "B"
+                              ? "border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]"
+                              : lastRoundQuality.grade === "C"
+                                ? "border-[#F0B90B]/50 bg-[#F0B90B]/15 text-[#F0B90B]"
+                                : "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
+                        }`}
+                      >
+                        {lastRoundQuality.grade === "SKIP"
+                          ? `SKIP · ${lastRoundQuality.score}`
+                          : `Grade ${lastRoundQuality.grade} · ${lastRoundQuality.score}`}
+                      </span>
+                    ) : null}
                     {slipHealth.earliestClock ? (
                       <span
                         className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
@@ -2577,65 +2637,31 @@ export function SimplePicksView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {(() => {
-                  if (showRngBrain) return null;
-                  const pickableVisible: BangBookSelectionInput[] = activeExtraTab
-                    ? extraRows
-                        .filter((r) => Boolean(r.outcome.bangRef))
-                        .map((r) => ({
-                          matchId: r.match.id,
-                          marketId: r.outcome.bangRef!.marketId,
-                          outcomeId: r.outcome.bangRef!.outcomeId,
-                          specifiers: r.outcome.bangRef!.specifiers ?? "",
-                          label: `${r.groupLabel} · ${r.outcome.label}`,
-                          fixture: r.match.fixture,
-                          leagueName: r.match.leagueName,
-                          odds: r.outcome.odds,
-                          roundId: r.match.roundId,
-                          startTimeIso: r.match.matchStartIso || r.match.roundStartIso,
-                        }))
-                    : ranked
-                        .map((r) => resolveStandardBangLeg(r.match, r.sourceMarket))
-                        .filter((x): x is BangBookSelectionInput => Boolean(x));
-
-                  const top5 = pickableVisible.slice(0, 5);
-                  if (top5.length === 0) return null;
-                  const targetWave = top5[0]?.roundId || activeRoundId;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBookingError(null);
-                        setBookingResult(null);
-                        setSelectedLegs((prev) => {
-                          const prevValues = Object.values(prev);
-                          const hasDifferentWave =
-                            Boolean(targetWave) &&
-                            prevValues.some((l) => l.roundId && l.roundId !== targetWave);
-                          const next: Record<string, BangBookSelectionInput> = hasDifferentWave
-                            ? {}
-                            : { ...prev };
-                          for (const leg of top5) next[leg.matchId] = leg;
-                          return next;
-                        });
-                      }}
-                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#2B3139] bg-[#161A1E] px-2.5 font-mono text-[11px] font-semibold text-[#EAECEF] transition-colors hover:border-[#0ECB81] hover:text-[#0ECB81]"
-                    >
-                      <span>+ Top {top5.length}</span>
-                    </button>
-                  );
-                })()}
-
                 {selectedLegsList.length > 0 ? (
                   <button
                     type="button"
-                    onClick={clearBookLegs}
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#2B3139] bg-[#161A1E] px-2.5 font-mono text-[11px] font-semibold text-[#848E9C] transition-colors hover:border-[#F6465D]/60 hover:text-[#F6465D]"
+                    onClick={handleSaferStepDown}
+                    title="Upgrade the riskiest leg (e.g. Home 1 → DC 1X, Under 1.5 → Under 2.5) or drop it to turn near-misses into wins"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/10 px-2.5 font-mono text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#38BDF8]/20"
                   >
-                    <Trash2 className="size-3" />
-                    <span>Clear</span>
+                    <ShieldCheck className="size-3.5" />
+                    <span>Safer</span>
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={clearBookLegs}
+                  disabled={
+                    selectedLegsList.length === 0 &&
+                    !pawaSlipResult &&
+                    !bookingResult &&
+                    !bookingError
+                  }
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#2B3139] bg-[#161A1E] px-2.5 font-mono text-[11px] font-semibold text-[#EAECEF] transition-colors hover:border-[#F6465D]/60 hover:text-[#F6465D] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Trash2 className="size-3" />
+                  <span>Clear Slip</span>
+                </button>
 
                 <button
                   type="button"
@@ -2654,6 +2680,19 @@ export function SimplePicksView({
                 </button>
               </div>
             </div>
+
+            {stepDownNote ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#7DD3FC]">
+                <span>{stepDownNote}</span>
+                <button
+                  type="button"
+                  onClick={() => setStepDownNote(null)}
+                  className="cursor-pointer text-[10px] text-[#848E9C] hover:text-[#EAECEF]"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
 
             {slipHealth.hasMixedKickoffs || slipHealth.startedLegsCount > 0 ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F0B90B]/45 bg-[#F0B90B]/10 px-2.5 py-1.5 text-[11px] text-[#F0B90B]">
@@ -3511,82 +3550,9 @@ export function SimplePicksView({
         ) : null}
       </section>
 
-      {enableBooking && (selectedLegsList.length > 0 || bookingResult || pawaSlipResult || bookingError) ? (
+      {enableBooking && (selectedLegsList.length > 0 || bookingError) ? (
         <div className="fixed inset-x-3 bottom-16 z-40 rounded-xl border border-[#0ECB81]/60 bg-[#161A1E]/95 p-3 shadow-2xl backdrop-blur-md lg:inset-x-auto lg:bottom-5 lg:right-6 lg:w-[460px]">
-          {pawaSlipResult ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#0ECB81]">
-                  <span>
-                    {pawaSlipResult.shareCode
-                      ? `Code: ${pawaSlipResult.shareCode}`
-                      : `Slip Saved (${pawaSlipResult.legsCount})`}
-                  </span>
-                  <span className="text-[#F0B90B]">@{pawaSlipResult.totalOdds}</span>
-                </div>
-                <div className="truncate text-[10.5px] text-[#848E9C]">
-                  {pawaSlipResult.shareCode
-                    ? `${pawaSlipResult.legsCount} match${pawaSlipResult.legsCount === 1 ? "" : "es"} ready for betPawa slip`
-                    : `Saved with direct match links — copy or open betPawa`}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleCopyBookingCode(
-                      pawaSlipResult.shareCode || pawaSlipResult.copyText,
-                    )
-                  }
-                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#2B3139] bg-[#0B0E11] px-2.5 font-mono text-[11px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]"
-                >
-                  {copiedBookCode ? <Check className="size-3.5 text-[#0ECB81]" /> : <Copy className="size-3.5" />}
-                  <span>{copiedBookCode ? "Copied" : pawaSlipResult.shareCode ? "Copy" : "Copy Slip"}</span>
-                </button>
-                <a
-                  href={pawaSlipResult.shareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#F0B90B] px-3 font-mono text-[11px] font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90"
-                >
-                  <span>Open in betPawa</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-              </div>
-            </div>
-          ) : bookingResult ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#0ECB81]">
-                  <span>Code: {bookingResult.bookingCode}</span>
-                  <span className="text-[#F0B90B]">@{bookingResult.totalOdds.toFixed(2)}</span>
-                </div>
-                <div className="truncate text-[10.5px] text-[#848E9C]">
-                  {bookingResult.bookedCount} match{bookingResult.bookedCount === 1 ? "" : "es"} ready for Bangbet slip
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyBookingCode(bookingResult.bookingCode)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#2B3139] bg-[#0B0E11] px-2.5 font-mono text-[11px] font-semibold text-[#EAECEF] hover:border-[#F0B90B]"
-                >
-                  {copiedBookCode ? <Check className="size-3.5 text-[#0ECB81]" /> : <Copy className="size-3.5" />}
-                  <span>{copiedBookCode ? "Copied" : "Copy"}</span>
-                </button>
-                <a
-                  href={bookingResult.shareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#F0B90B] px-3 font-mono text-[11px] font-bold text-[#0B0E11] hover:bg-[#F0B90B]/90"
-                >
-                  <span>Open in Bangbet</span>
-                  <ExternalLink className="size-3.5" />
-                </a>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-[#EAECEF]">
                   <span className="text-[#0ECB81]">{selectedLegsList.length} picked</span>
@@ -3656,7 +3622,6 @@ export function SimplePicksView({
                 </button>
               </div>
             </div>
-          )}
         </div>
       ) : null}
     </div>

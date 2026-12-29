@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Clock, Dices, History, Ticket } from "lucide-react";
+import { Activity, ChevronDown, ChevronUp, Clock, Dices, History, Ticket } from "lucide-react";
 import { RngBrainPanel } from "@/components/trading/RngBrainPanel";
 import {
   BOOK_ODDS_TARGETS,
@@ -8,6 +8,11 @@ import {
   type Book100RoundHistoryItem,
   type BookOddsTarget,
 } from "@/lib/bang-book100";
+import {
+  diagnoseLostLeg,
+  diagnoseSlip,
+  type BookEngineAuditReport,
+} from "@/lib/book-engine-audit";
 import {
   BEST_INCLUDED_MARKETS,
   TTT_SUB_TABS,
@@ -588,6 +593,7 @@ export function ResultsHistoryView({
   patterns,
   title = "Results History",
   matchdayCatalog,
+  lastSeasonMatchdays,
   activeMatchdayOverride,
   onSelectMatchday,
   loadingMatchday = false,
@@ -603,6 +609,7 @@ export function ResultsHistoryView({
   title?: string;
   subtitle?: string;
   matchdayCatalog?: VirtualResultsMatchdaySummary[];
+  lastSeasonMatchdays?: VirtualResultsMatchdaySummary[];
   activeMatchdayOverride?: string;
   onSelectMatchday?: (key: string) => void;
   loadingMatchday?: boolean;
@@ -618,12 +625,18 @@ export function ResultsHistoryView({
   const [tttMethod, setTttMethod] = useState<TttSubTabId>("mirrored");
   const [showRngBrain, setShowRngBrain] = useState(false);
   const [showExtraHist, setShowExtraHist] = useState(false);
-  const [showBook100Hist, setShowBook100Hist] = useState(
-    () => hideSecondaryButtons && book100Rounds !== undefined,
-  );
+  const [showBook100Hist, setShowBook100Hist] = useState(false);
   const [book100ViewMode, setBook100ViewMode] = useState<Book100Mode>("low");
   const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(100);
   const [bookHistCollapseOpen, setBookHistCollapseOpen] = useState(false);
+  const [lastSeasonOpen, setLastSeasonOpen] = useState(false);
+  const [lastSeasonMode, setLastSeasonMode] = useState<Book100Mode>("low");
+  const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(100);
+  const [lastSeasonSelectedMd, setLastSeasonSelectedMd] = useState<string>("");
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditData, setAuditData] = useState<BookEngineAuditReport | null>(null);
   const [extraHistMarket, setExtraHistMarket] = useState<
     | "correct_score"
     | "win_o25"
@@ -673,7 +686,11 @@ export function ResultsHistoryView({
   // Build ordered list of up to 140 past matchdays / simultaneous KO waves (newest first)
   const matchdayOptions = useMemo(() => {
     if (isRemoteCatalog && matchdayCatalog) {
-      return matchdayCatalog.slice(0, 140).map((d) => ({
+      const latestSeasonId = matchdayCatalog[0]?.seasonId || "";
+      const currentSeasonCatalog = latestSeasonId
+        ? matchdayCatalog.filter((d) => (d.seasonId || "") === latestSeasonId)
+        : matchdayCatalog;
+      return currentSeasonCatalog.map((d) => ({
         key: d.key,
         label: d.label,
         count: d.count,
@@ -735,7 +752,7 @@ export function ResultsHistoryView({
     }
     return [...map.values()]
       .sort((a, b) => b.maxTs - a.maxTs)
-      .slice(0, 100)
+      .slice(0, 34)
       .map((entry) => {
         const displayLabel =
           entry.isKo && entry.startTimeIso
@@ -892,6 +909,199 @@ export function ResultsHistoryView({
       legHitPct: totalLegs > 0 ? Math.round((hitLegs / totalLegs) * 1000) / 10 : 0,
     };
   }, [filteredBook100Rounds]);
+
+  // --- LAST SEASON (previous completed/prior season matchdays + slips) ---
+  const lastSeasonTargetsOrdered: BookOddsTarget[] = [100, 50, 20, 10, 5, 2, 1.5];
+
+  const lastSeasonInfo = useMemo(() => {
+    const currentSeasonId =
+      (isRemoteCatalog && matchdayCatalog?.[0]?.seasonId) || "";
+
+    const rawRounds = book100Rounds ?? [];
+    let catalog = lastSeasonMatchdays ?? [];
+    let seasonId = catalog[0]?.seasonId || "";
+    let isKoCycle = false;
+
+    if (isRemoteCatalog) {
+      if (catalog.length === 0 && currentSeasonId && rawRounds.length > 0) {
+        const prevMap = new Map<string, { maxTs: number; rounds: Map<string, VirtualResultsMatchdaySummary> }>();
+        for (const r of rawRounds) {
+          const sId = String(r.roundId || "").split(":")[0] || "";
+          if (!sId || sId === currentSeasonId || !r.roundId.includes(":")) continue;
+          const ts = Date.parse(r.startTimeIso) || 0;
+          let bucket = prevMap.get(sId);
+          if (!bucket) {
+            bucket = { maxTs: ts, rounds: new Map() };
+            prevMap.set(sId, bucket);
+          }
+          if (ts > bucket.maxTs) bucket.maxTs = ts;
+          if (!bucket.rounds.has(r.roundId)) {
+            const rName = r.roundName || r.roundId.split(":")[1] || "";
+            bucket.rounds.set(r.roundId, {
+              key: r.roundId,
+              seasonId: sId,
+              roundName: rName,
+              label: `MD ${rName}`,
+              count: r.totalLegsCount,
+              startTimeIso: r.startTimeIso,
+            });
+          }
+        }
+        const newestPrev = [...prevMap.entries()].sort((a, b) => b[1].maxTs - a[1].maxTs)[0];
+        if (newestPrev) {
+          seasonId = newestPrev[0];
+          catalog = [...newestPrev[1].rounds.values()].sort((a, b) => {
+            const na = parseInt(a.roundName, 10);
+            const nb = parseInt(b.roundName, 10);
+            if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+            return (Date.parse(a.startTimeIso) || 0) - (Date.parse(b.startTimeIso) || 0);
+          });
+        }
+      }
+    } else {
+      // Bangbet (continuous KO waves): previous 34 waves right before the active 34 waves
+      isKoCycle = true;
+      const currentKeys = new Set(matchdayOptions.map((o) => o.key));
+      const waveMap = new Map<string, { ts: number; summary: VirtualResultsMatchdaySummary }>();
+      for (const m of matches) {
+        const key = m.matchdayKey || m.roundLabel || "";
+        if (!key || currentKeys.has(key)) continue;
+        const koMs = key.startsWith("ko_") ? Number(key.slice(3)) : NaN;
+        const ts =
+          (m.timestampIso && Number.isFinite(Date.parse(m.timestampIso))
+            ? Date.parse(m.timestampIso)
+            : 0) || (Number.isFinite(koMs) ? koMs : 0);
+        const existing = waveMap.get(key);
+        if (existing) {
+          existing.summary.count += 1;
+          if (ts > existing.ts) existing.ts = ts;
+        } else {
+          const iso =
+            Number.isFinite(koMs) && koMs > 0
+              ? new Date(koMs).toISOString()
+              : m.timestampIso || "";
+          waveMap.set(key, {
+            ts,
+            summary: {
+              key,
+              seasonId: "",
+              roundName: iso ? formatShortTimeSec(iso) : key,
+              label: iso ? `KO ${formatShortTimeSec(iso)}` : m.roundLabel || key,
+              count: 1,
+              startTimeIso: iso,
+            },
+          });
+        }
+      }
+      for (const r of rawRounds) {
+        if (!r.roundId || currentKeys.has(r.roundId) || waveMap.has(r.roundId)) continue;
+        const ts = Date.parse(r.startTimeIso) || 0;
+        waveMap.set(r.roundId, {
+          ts,
+          summary: {
+            key: r.roundId,
+            seasonId: "",
+            roundName: r.roundName || (r.startTimeIso ? formatShortTimeSec(r.startTimeIso) : r.roundId),
+            label: r.startTimeIso ? `KO ${formatShortTimeSec(r.startTimeIso)}` : r.roundName || r.roundId,
+            count: r.totalLegsCount,
+            startTimeIso: r.startTimeIso || "",
+          },
+        });
+      }
+      catalog = [...waveMap.values()]
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, 34)
+        .map((e) => e.summary);
+    }
+
+    const keySet = new Set(catalog.map((d) => d.key));
+    const seasonRounds =
+      keySet.size > 0
+        ? rawRounds.filter((r) => keySet.has(r.roundId))
+        : seasonId
+          ? rawRounds.filter((r) => String(r.roundId || "").startsWith(`${seasonId}:`))
+          : [];
+
+    const statsByTarget: Record<
+      BookOddsTarget,
+      { count: number; won: number; lost: number; totalLegs: number; hitLegs: number }
+    > = {
+      100: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      50: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      20: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      10: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      2: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      1.5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+    };
+
+    for (const r of seasonRounds) {
+      if ((r.mode || "low") !== lastSeasonMode) continue;
+      const t = resolveRoundTarget(r);
+      const b = statsByTarget[t];
+      b.count += 1;
+      if (r.status === "won") b.won += 1;
+      else if (r.status === "lost") b.lost += 1;
+      b.totalLegs += r.settledLegsCount;
+      b.hitLegs += r.hitsCount;
+    }
+
+    const activeRoundsByMd = new Map<string, Book100RoundHistoryItem>();
+    for (const r of seasonRounds) {
+      if ((r.mode || "low") !== lastSeasonMode) continue;
+      if (resolveRoundTarget(r) !== lastSeasonTarget) continue;
+      activeRoundsByMd.set(r.roundId, r);
+    }
+
+    return {
+      seasonId,
+      isKoCycle,
+      catalog,
+      seasonRounds,
+      statsByTarget,
+      activeRoundsByMd,
+    };
+  }, [isRemoteCatalog, matchdayCatalog, lastSeasonMatchdays, book100Rounds, lastSeasonMode, lastSeasonTarget, matchdayOptions, matches]);
+
+  const hasLastSeason = lastSeasonInfo.catalog.length > 0;
+  const activeLastSeasonStats = lastSeasonInfo.statsByTarget[lastSeasonTarget];
+  const activeLastSeasonSlip = lastSeasonSelectedMd
+    ? lastSeasonInfo.activeRoundsByMd.get(lastSeasonSelectedMd) ?? null
+    : null;
+  const activeLastSeasonDiag = useMemo(
+    () => (activeLastSeasonSlip ? diagnoseSlip(activeLastSeasonSlip) : null),
+    [activeLastSeasonSlip],
+  );
+  const activeBook100Diag = useMemo(
+    () => (activeBook100Round ? diagnoseSlip(activeBook100Round) : null),
+    [activeBook100Round],
+  );
+
+  const auditProvider: "pawa" | "bang" = bangCalibrated ? "bang" : "pawa";
+
+  useEffect(() => {
+    if (!auditOpen) return;
+    let cancelled = false;
+    setAuditLoading(true);
+    setAuditError(null);
+    fetch(`/api/book-engine/audit?provider=${auditProvider}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as BookEngineAuditReport;
+      })
+      .then((json) => {
+        if (!cancelled) setAuditData(json);
+      })
+      .catch((err) => {
+        if (!cancelled) setAuditError(err instanceof Error ? err.message : "Failed to load audit.");
+      })
+      .finally(() => {
+        if (!cancelled) setAuditLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auditOpen, auditProvider]);
 
   const bangSelectorOpts = useMemo<MarketSelectorOptions<ResultsHistoryItem> | undefined>(
     () =>
@@ -1053,10 +1263,7 @@ export function ResultsHistoryView({
         const ts = m.timestampIso ? Date.parse(m.timestampIso) || 0 : 0;
         const prob = getMarketWinProbPct(m.poissonModel, marketId) ?? 50;
         const mLabel = MARKET_LABEL_MAP[marketId] || marketId.toUpperCase();
-        const reason = [
-          `Poisson model probability ${prob.toFixed(1)}%`,
-          `Expected goals: ${m.poissonModel ? m.poissonModel.lambdaTotal.toFixed(2) : "--"}`,
-        ].filter(Boolean).join(" · ");
+        const reason = "";
         return {
           match: m,
           sourceMarket: marketId,
@@ -1085,10 +1292,7 @@ export function ResultsHistoryView({
       const ts = m.timestampIso ? Date.parse(m.timestampIso) || 0 : 0;
       const prob = getMarketWinProbPct(m.poissonModel, selectedMarket) ?? 50;
       const mLabel = MARKET_LABEL_MAP[selectedMarket] || activeTab.label;
-      const reason = [
-        `Poisson model probability ${prob.toFixed(1)}%`,
-        `Expected goals: ${m.poissonModel ? m.poissonModel.lambdaTotal.toFixed(2) : "--"}`,
-      ].filter(Boolean).join(" · ");
+      const reason = "";
       return {
         match: m,
         sourceMarket: selectedMarket,
@@ -1160,13 +1364,24 @@ export function ResultsHistoryView({
 
   const selectedMdLabel = activeMdOption?.label ?? "latest matchday";
 
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
 
   return (
     <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const next = !open;
+          if (next && hideSecondaryButtons && hasBook100Hist) {
+            setShowBook100Hist(false);
+            setBookHistCollapseOpen(false);
+            setLastSeasonOpen(false);
+            setAuditOpen(false);
+            setMatchdayOpen(false);
+            setMarketsOpen(false);
+          }
+          setOpen(next);
+        }}
         className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
         aria-expanded={open}
       >
@@ -1237,52 +1452,101 @@ export function ResultsHistoryView({
                 ) : null}
 
                 {hasBook100Hist ? (
-                  <div className="inline-flex items-stretch rounded-lg border border-[#0ECB81]/50 bg-[#0B0E11] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowRngBrain(false);
-                        setShowExtraHist(false);
-                        setShowBook100Hist((v) => (hideSecondaryButtons ? true : !v));
-                        setMarketsOpen(false);
-                        setMatchdayOpen(false);
-                      }}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-bold transition-colors ${
-                        showBook100Hist || hideSecondaryButtons
-                          ? "bg-[#0ECB81] text-[#0B0E11]"
-                          : "bg-[#0ECB81]/10 text-[#0ECB81] hover:bg-[#0ECB81]/20"
-                      }`}
-                    >
-                      <Ticket className="size-3.5" />
-                      <span>Book {formatBookTargetLabel(bookTargetView)}</span>
-                      <span className="font-mono text-[10px] opacity-80">
-                        ({filteredBook100Rounds.length})
-                      </span>
-                    </button>
-                    <div className="mx-0.5 my-1 w-px bg-[#2B3139]" />
-                    <button
-                      type="button"
-                      onClick={() => {
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRngBrain(false);
+                      setShowExtraHist(false);
+                      setLastSeasonOpen(false);
+                      if (hideSecondaryButtons || showBook100Hist) {
                         setBookHistCollapseOpen((v) => !v);
-                        setMarketsOpen(false);
+                      } else {
+                        setShowBook100Hist(true);
+                      }
+                      setMarketsOpen(false);
+                      setMatchdayOpen(false);
+                    }}
+                    aria-expanded={bookHistCollapseOpen}
+                    title="Open Book multipliers (1.50–100) and Low/Big Odd switcher"
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                      bookHistCollapseOpen || showBook100Hist
+                        ? "border-[#0ECB81] bg-[#0ECB81] text-[#0B0E11]"
+                        : "border-[#0ECB81]/50 bg-[#0ECB81]/10 text-[#0ECB81] hover:bg-[#0ECB81]/20"
+                    }`}
+                  >
+                    <Ticket className="size-3.5" />
+                    <span>Book {formatBookTargetLabel(bookTargetView)}</span>
+                    <span className="font-mono text-[10px] opacity-80">
+                      ({filteredBook100Rounds.length})
+                    </span>
+                    {bookHistCollapseOpen ? (
+                      <ChevronUp className="size-3.5" />
+                    ) : (
+                      <ChevronDown className="size-3.5" />
+                    )}
+                  </button>
+                ) : null}
+
+                {hasLastSeason ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !lastSeasonOpen;
+                      setLastSeasonOpen(next);
+                      if (next) {
+                        setBookHistCollapseOpen(false);
                         setMatchdayOpen(false);
-                      }}
-                      aria-expanded={bookHistCollapseOpen}
-                      title="Switch between Book 1.50, 2, 5, 10, 20, 50, and 100 history"
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
-                        bookHistCollapseOpen
-                          ? "bg-[#0ECB81] text-[#0B0E11]"
-                          : "text-[#0ECB81] hover:bg-[#0ECB81]/15"
-                      }`}
-                    >
-                      <span>1.5–50</span>
-                      {bookHistCollapseOpen ? (
-                        <ChevronUp className="size-3" />
-                      ) : (
-                        <ChevronDown className="size-3" />
-                      )}
-                    </button>
-                  </div>
+                        setMarketsOpen(false);
+                      }
+                    }}
+                    aria-expanded={lastSeasonOpen}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                      lastSeasonOpen
+                        ? "border-[#F0B90B] bg-[#F0B90B] text-[#0B0E11]"
+                        : "border-[#F0B90B]/45 bg-[#0B0E11] text-[#F0B90B] hover:border-[#F0B90B]/80 hover:bg-[#F0B90B]/10"
+                    }`}
+                  >
+                    <History className="size-3.5" />
+                    <span>Last Season</span>
+                    <span className="font-mono text-[10px] opacity-80">
+                      ({lastSeasonInfo.catalog.length})
+                    </span>
+                    {lastSeasonOpen ? (
+                      <ChevronUp className="size-3.5" />
+                    ) : (
+                      <ChevronDown className="size-3.5" />
+                    )}
+                  </button>
+                ) : null}
+
+                {hasBook100Hist ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !auditOpen;
+                      setAuditOpen(next);
+                      if (next) {
+                        setBookHistCollapseOpen(false);
+                        setLastSeasonOpen(false);
+                        setMatchdayOpen(false);
+                        setMarketsOpen(false);
+                      }
+                    }}
+                    aria-expanded={auditOpen}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                      auditOpen
+                        ? "border-[#38BDF8] bg-[#38BDF8] text-[#0B0E11]"
+                        : "border-[#38BDF8]/45 bg-[#0B0E11] text-[#38BDF8] hover:border-[#38BDF8]/80 hover:bg-[#38BDF8]/10"
+                    }`}
+                  >
+                    <Activity className="size-3.5" />
+                    <span>Engine Audit</span>
+                    {auditOpen ? (
+                      <ChevronUp className="size-3.5" />
+                    ) : (
+                      <ChevronDown className="size-3.5" />
+                    )}
+                  </button>
                 ) : null}
 
                 {!hideSecondaryButtons && rngBrain ? (
@@ -1398,7 +1662,7 @@ export function ResultsHistoryView({
 
               </div>
 
-              {!showRngBrain && !showExtraHist && !showBook100Hist && stats.total > 0 ? (
+              {!showRngBrain && !showExtraHist && !showBook100Hist && !(hideSecondaryButtons && hasBook100Hist) && stats.total > 0 ? (
                 <div className="flex items-center gap-1 rounded-lg border border-[#2B3139] bg-[#0B0E11] p-0.5">
                   {(
                     [
@@ -1535,6 +1799,9 @@ export function ResultsHistoryView({
                           userSelectedMdRef.current = true;
                           setSelectedMatchday(md.key);
                           setMatchdayOpen(false);
+                          if (hideSecondaryButtons && hasBook100Hist) {
+                            setShowBook100Hist(true);
+                          }
                           onSelectMatchday?.(md.key);
                         }}
                         className={`flex cursor-pointer flex-col items-center justify-center rounded-md border px-2 py-1.5 font-mono transition-colors ${
@@ -1609,11 +1876,13 @@ export function ResultsHistoryView({
           </div>
 
       {hasBook100Hist && bookHistCollapseOpen ? (
-        <div className="mt-2.5 space-y-2 rounded-xl border border-[#0ECB81]/40 bg-[#0B0E11] p-3">
+        <div className="mt-2.5 space-y-2.5 rounded-xl border border-[#0ECB81]/40 bg-[#0B0E11] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Ticket className="size-3.5 text-[#0ECB81]" />
-              <span className="text-xs font-bold text-[#EAECEF]">Track Book Multipliers</span>
+              <span className="text-xs font-bold text-[#EAECEF]">
+                Book {formatBookTargetLabel(bookTargetView)} Multipliers
+              </span>
               <span
                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                   book100ViewMode === "big"
@@ -1624,18 +1893,46 @@ export function ResultsHistoryView({
                 {book100ViewMode === "big" ? "Big Odd" : "Low Odd"}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setBookHistCollapseOpen(false)}
-              className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
-            >
-              Close
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setBook100ViewMode("low")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    book100ViewMode === "low"
+                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Low Odd
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBook100ViewMode("big")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    book100ViewMode === "big"
+                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Big Odd
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBookHistCollapseOpen(false)}
+                className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                Close
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
             {BOOK_ODDS_TARGETS.map((tgt) => {
               const st = bookStatsByTarget[tgt];
               const active = showBook100Hist && bookTargetView === tgt;
+              const settled = st.won + st.lost;
+              const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
               return (
                 <button
                   key={tgt}
@@ -1647,25 +1944,581 @@ export function ResultsHistoryView({
                     setShowBook100Hist(true);
                     setBookHistCollapseOpen(false);
                   }}
-                  className={`flex cursor-pointer flex-col items-start rounded-lg border p-2 text-left transition-colors ${
+                  className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
                     active
                       ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
                       : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between">
+                  <div className="flex w-full items-center justify-between gap-1">
                     <span className="text-xs font-bold text-[#0ECB81]">Book {formatBookTargetLabel(tgt)}</span>
                     <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
-                      {st.won}/{st.won + st.lost}
+                      {st.won}/{settled}
                     </span>
                   </div>
                   <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                    {st.count} rounds{st.booked > 0 ? ` · ${st.booked} booked` : ""}
+                    {winPct}% · {st.count > settled ? `${settled}s/${st.count}r` : `${st.count}r`}
+                    {st.booked > 0 ? ` · ${st.booked}b` : ""}
                   </span>
                 </button>
               );
             })}
           </div>
+        </div>
+      ) : null}
+
+      {hasLastSeason && lastSeasonOpen ? (
+        <div className="mt-2.5 space-y-3 rounded-xl border border-[#F0B90B]/40 bg-[#0B0E11] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <History className="size-3.5 text-[#F0B90B]" />
+              <span className="text-xs font-bold text-[#EAECEF]">
+                Last Season {lastSeasonInfo.seasonId ? `· S${lastSeasonInfo.seasonId}` : ""}
+              </span>
+              <span className="font-mono text-[10px] text-[#848E9C]">
+                ({lastSeasonInfo.catalog.length} {lastSeasonInfo.isKoCycle ? "rounds" : "matchdays"})
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setLastSeasonMode("low")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    lastSeasonMode === "low"
+                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Small Odd
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastSeasonMode("big")}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    lastSeasonMode === "big"
+                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Big Odd
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastSeasonOpen(false)}
+                className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
+            {lastSeasonTargetsOrdered.map((tgt) => {
+              const st = lastSeasonInfo.statsByTarget[tgt];
+              const settled = st.won + st.lost;
+              const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
+              const active = lastSeasonTarget === tgt;
+              return (
+                <button
+                  key={tgt}
+                  type="button"
+                  onClick={() => {
+                    setLastSeasonTarget(tgt);
+                    setLastSeasonSelectedMd("");
+                  }}
+                  className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                    active
+                      ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
+                      : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-[#F0B90B]">
+                      {formatBookTargetLabel(tgt)}
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
+                      {st.won}/{settled}
+                    </span>
+                  </div>
+                  <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                    {winPct}% · {st.count}r
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                {formatBookTargetLabel(lastSeasonTarget)} Slips Won
+              </div>
+              <div className="font-mono text-sm font-bold text-[#0ECB81]">
+                {activeLastSeasonStats.won}{" "}
+                <span className="text-[11px] font-normal text-[#848E9C]">
+                  / {activeLastSeasonStats.won + activeLastSeasonStats.lost}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Win Rate</div>
+              <div className="font-mono text-sm font-bold text-[#F0B90B]">
+                {activeLastSeasonStats.won + activeLastSeasonStats.lost > 0
+                  ? `${((activeLastSeasonStats.won / (activeLastSeasonStats.won + activeLastSeasonStats.lost)) * 100).toFixed(1)}%`
+                  : "0.0%"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Leg Hit Rate</div>
+              <div className="font-mono text-sm font-bold text-[#EAECEF]">
+                {activeLastSeasonStats.totalLegs > 0
+                  ? `${((activeLastSeasonStats.hitLegs / activeLastSeasonStats.totalLegs) * 100).toFixed(1)}%`
+                  : "0.0%"}{" "}
+                <span className="text-[10.5px] font-normal text-[#848E9C]">
+                  ({activeLastSeasonStats.hitLegs}/{activeLastSeasonStats.totalLegs})
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                {lastSeasonInfo.isKoCycle ? "Rounds" : "Matchdays"}
+              </div>
+              <div className="font-mono text-sm font-bold text-[#38BDF8]">
+                {lastSeasonInfo.catalog.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid max-h-60 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-5 lg:grid-cols-7">
+            {lastSeasonInfo.catalog.map((md) => {
+              const slip = lastSeasonInfo.activeRoundsByMd.get(md.key);
+              const active = lastSeasonSelectedMd === md.key;
+              return (
+                <button
+                  key={md.key}
+                  type="button"
+                  onClick={() =>
+                    setLastSeasonSelectedMd((prev) => (prev === md.key ? "" : md.key))
+                  }
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-md border px-2 py-1.5 font-mono transition-colors ${
+                    active
+                      ? "border-[#F0B90B] bg-[#F0B90B]/20 text-[#F0B90B]"
+                      : slip?.status === "won"
+                        ? "border-[#0ECB81]/50 bg-[#0ECB81]/10 text-[#0ECB81] hover:bg-[#0ECB81]/20"
+                        : slip?.status === "lost"
+                          ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D] hover:bg-[#F6465D]/20"
+                          : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/50"
+                  }`}
+                >
+                  <span className="text-[11px] font-bold tabular-nums">{md.label}</span>
+                  <span className="text-[9.5px] opacity-90">
+                    {slip
+                      ? slip.status === "won"
+                        ? `WIN @${slip.totalOdds.toFixed(1)}`
+                        : slip.status === "lost"
+                          ? `${slip.hitsCount}/${slip.totalLegsCount}`
+                          : "WAIT"
+                      : `${md.count}m`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeLastSeasonSlip ? (
+            <div className="space-y-2 rounded-lg border border-[#2B3139] bg-[#161A1E] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-1.5 font-mono text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-[#EAECEF]">
+                    {lastSeasonInfo.isKoCycle
+                      ? `KO ${activeLastSeasonSlip.roundName}`
+                      : `MD ${activeLastSeasonSlip.roundName}`}
+                  </span>
+                  <span className="font-bold text-[#F0B90B]">
+                    @{activeLastSeasonSlip.totalOdds.toFixed(2)}
+                  </span>
+                  <span className="text-[10.5px] text-[#848E9C]">
+                    {activeLastSeasonSlip.mode === "big" ? "Big Odd" : "Small Odd"}
+                  </span>
+                </div>
+                <span
+                  className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    activeLastSeasonSlip.status === "won"
+                      ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
+                      : activeLastSeasonSlip.status === "lost"
+                        ? "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
+                        : "border-[#2B3139] text-[#848E9C]"
+                  }`}
+                >
+                  {activeLastSeasonSlip.status === "won"
+                    ? "WON"
+                    : activeLastSeasonSlip.status === "lost"
+                      ? `LOST (${activeLastSeasonSlip.hitsCount}/${activeLastSeasonSlip.totalLegsCount})`
+                      : "PENDING"}
+                </span>
+              </div>
+              {activeLastSeasonDiag ? (
+                <div className="rounded-md border border-[#F6465D]/40 bg-[#F6465D]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#FCA5A5]">
+                  {activeLastSeasonDiag.headline}
+                </div>
+              ) : null}
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {activeLastSeasonSlip.legs.map((leg, idx) => {
+                  const legDiag = leg.status === "miss" ? diagnoseLostLeg(leg) : null;
+                  return (
+                    <div
+                      key={`${leg.matchId}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded border border-[#2B3139] bg-[#0B0E11] px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate">
+                          <span className="font-semibold text-[#EAECEF]">{leg.label}</span>
+                          <span className="ml-1.5 text-[#848E9C]">{leg.fixture}</span>
+                          {leg.ftHome !== undefined && leg.ftAway !== undefined ? (
+                            <span className="ml-1.5 font-mono text-[10px] text-[#F0B90B]">
+                              ({leg.ftHome}-{leg.ftAway})
+                            </span>
+                          ) : null}
+                        </div>
+                        {legDiag ? (
+                          <div className="truncate text-[10px] text-[#FCA5A5]/90">
+                            {legDiag.reason}
+                            {legDiag.saferAlternative ? ` · Try ${legDiag.saferAlternative}` : ""}
+                          </div>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                          leg.status === "hit"
+                            ? "border-[#0ECB81]/40 bg-[#0ECB81]/10 text-[#0ECB81]"
+                            : leg.status === "miss"
+                              ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D]"
+                              : "border-[#2B3139] text-[#848E9C]"
+                        }`}
+                      >
+                        {leg.status === "hit" ? "HIT" : leg.status === "miss" ? "MISS" : "WAIT"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasBook100Hist && auditOpen ? (
+        <div className="mt-2.5 space-y-3 rounded-xl border border-[#38BDF8]/40 bg-[#0B0E11] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Activity className="size-3.5 text-[#38BDF8]" />
+              <span className="text-xs font-bold text-[#EAECEF]">
+                Engine Audit · v10 ({auditProvider === "bang" ? "Bangbet" : "betPawa"})
+              </span>
+              {auditData ? (
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                    auditData.gateStatus === "PASS"
+                      ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
+                      : auditData.gateStatus === "ROLLBACK_WARN"
+                        ? "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
+                        : "border-[#F0B90B]/50 bg-[#F0B90B]/15 text-[#F0B90B]"
+                  }`}
+                >
+                  Gate: {auditData.gateStatus === "ROLLBACK_WARN" ? "TIGHTEN" : auditData.gateStatus}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setAuditOpen(false)}
+              className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+            >
+              Close
+            </button>
+          </div>
+
+          {auditLoading ? (
+            <div className="py-5 text-center text-xs text-[#848E9C]">
+              Running walk-forward backtest on saved slips…
+            </div>
+          ) : auditError ? (
+            <div className="rounded-lg border border-[#F6465D]/40 bg-[#F6465D]/10 px-3 py-2 text-xs text-[#FCA5A5]">
+              {auditError}
+            </div>
+          ) : auditData ? (
+            <>
+              <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2 text-[11px] text-[#EAECEF]">
+                <span className="font-semibold text-[#38BDF8]">Walk-Forward Gate:</span>{" "}
+                {auditData.gateReason}{" "}
+                <span className="text-[#848E9C]">
+                  ({auditData.totalSettledSlips} settled · {auditData.trainSlips} train /{" "}
+                  {auditData.testSlips} unseen)
+                </span>
+              </div>
+
+              {(() => {
+                const eligible = auditData.targets.filter((r) => r.total >= 20 && r.target <= 20);
+                if (eligible.length === 0) return null;
+                const byRoi = [...eligible].sort((a, b) => b.roiPct - a.roiPct);
+                const top = byRoi[0];
+                const worst = byRoi[byRoi.length - 1];
+                return (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-lg border border-[#0ECB81]/35 bg-[#0ECB81]/10 px-3 py-2 text-[11px]">
+                      <span className="font-bold uppercase tracking-wider text-[#0ECB81]">
+                        Focus Target:{" "}
+                      </span>
+                      <span className="font-mono font-bold text-[#EAECEF]">
+                        {formatBookTargetLabel(top.target)}x {top.mode === "big" ? "Big" : "Small"}
+                      </span>{" "}
+                      <span className="font-mono text-[#0ECB81]">
+                        ({top.roiPct >= 0 ? "+" : ""}{top.roiPct}% ROI · {top.winPct}% win)
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-[#F6465D]/35 bg-[#F6465D]/10 px-3 py-2 text-[11px]">
+                      <span className="font-bold uppercase tracking-wider text-[#F6465D]">
+                        Avoid / Bleeder:{" "}
+                      </span>
+                      <span className="font-mono font-bold text-[#EAECEF]">
+                        {formatBookTargetLabel(worst.target)}x {worst.mode === "big" ? "Big" : "Small"}
+                      </span>{" "}
+                      <span className="font-mono text-[#F6465D]">
+                        ({worst.roiPct >= 0 ? "+" : ""}{worst.roiPct}% ROI · {worst.winPct}% win)
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Best Target</div>
+                  <div className="font-mono text-xs font-bold text-[#0ECB81]">
+                    {auditData.coreSummary.bestTargetLabel} ({auditData.coreSummary.bestWinPct}%)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">1-Leg Misses</div>
+                  <div className="font-mono text-xs font-bold text-[#F0B90B]">
+                    {auditData.coreSummary.nearMissPct}%{" "}
+                    <span className="text-[10px] font-normal text-[#848E9C]">
+                      ({auditData.coreSummary.nearMiss1LegTotal}/{auditData.coreSummary.lostSlipsTotal})
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Core Flat Δ</div>
+                  <div
+                    className={`font-mono text-xs font-bold ${
+                      auditData.coreSummary.totalFlatDeltaUnits >= 0
+                        ? "text-[#0ECB81]"
+                        : "text-[#F6465D]"
+                    }`}
+                  >
+                    {auditData.coreSummary.totalFlatDeltaUnits >= 0 ? "+" : ""}
+                    {auditData.coreSummary.totalFlatDeltaUnits.toFixed(1)}u
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Max Drawdown</div>
+                  <div className="font-mono text-xs font-bold text-[#F6465D]">
+                    -{auditData.coreSummary.maxDrawdownUnits.toFixed(1)}u
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Max Loss Streak</div>
+                  <div className="font-mono text-xs font-bold text-[#EAECEF]">
+                    {auditData.coreSummary.maxLosingStreak} slips
+                  </div>
+                </div>
+              </div>
+
+              {auditData.targets.length > 0 ? (
+                <div className="overflow-x-auto rounded-lg border border-[#2B3139] bg-[#161A1E]">
+                  <table className="w-full min-w-[610px] border-collapse font-mono text-[10.5px]">
+                    <thead>
+                      <tr className="border-b border-[#2B3139] text-left text-[9.5px] uppercase tracking-wider text-[#848E9C]">
+                        <th className="px-2.5 py-1.5">Target</th>
+                        <th className="px-2 py-1.5">W/L</th>
+                        <th className="px-2 py-1.5">Win%</th>
+                        <th className="px-2 py-1.5">/34 (Need)</th>
+                        <th className="px-2 py-1.5">Old 70%</th>
+                        <th className="px-2 py-1.5">New 30%</th>
+                        <th className="px-2 py-1.5">ROI%</th>
+                        <th className="px-2 py-1.5">Max Strk</th>
+                        <th className="px-2 py-1.5">Flat Δ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#2B3139]/60">
+                      {auditData.targets.map((row) => {
+                        const winsPer34 = row.total > 0 ? (row.won / row.total) * 34 : 0;
+                        const needPer34 = 34 / row.target;
+                        return (
+                          <tr key={`${row.mode}-${row.target}`} className="hover:bg-[#0B0E11]/50">
+                            <td className="px-2.5 py-1.5 font-bold text-[#EAECEF]">
+                              {formatBookTargetLabel(row.target)}x{" "}
+                              <span className="font-normal text-[#848E9C]">
+                                {row.mode === "big" ? "Big" : "Small"}
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5 text-[#EAECEF]">
+                              {row.won}/{row.total}
+                            </td>
+                            <td className="px-2 py-1.5 font-bold text-[#F0B90B]">{row.winPct}%</td>
+                            <td
+                              className={`px-2 py-1.5 font-bold ${
+                                winsPer34 >= needPer34 ? "text-[#0ECB81]" : "text-[#F6465D]"
+                              }`}
+                            >
+                              {winsPer34.toFixed(1)}{" "}
+                              <span className="font-normal text-[#848E9C]">
+                                ({needPer34.toFixed(1)})
+                              </span>
+                            </td>
+                            <td className="px-2 py-1.5 text-[#848E9C]">{row.trainWinPct}%</td>
+                            <td
+                              className={`px-2 py-1.5 font-bold ${
+                                row.testWinPct >= row.trainWinPct
+                                  ? "text-[#0ECB81]"
+                                  : "text-[#F6465D]"
+                              }`}
+                            >
+                              {row.testTotal > 0 ? `${row.testWinPct}%` : "—"}
+                            </td>
+                            <td
+                              className={`px-2 py-1.5 font-bold ${
+                                row.roiPct >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"
+                              }`}
+                            >
+                              {row.roiPct >= 0 ? "+" : ""}
+                              {row.roiPct}%
+                            </td>
+                            <td className="px-2 py-1.5 text-[#848E9C]">{row.maxLosingStreak}</td>
+                            <td
+                              className={`px-2 py-1.5 ${
+                                row.flatDeltaUnits >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"
+                              }`}
+                            >
+                              {row.flatDeltaUnits >= 0 ? "+" : ""}
+                              {row.flatDeltaUnits.toFixed(1)}u
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] p-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#0ECB81]">
+                    Winning Markets (vs Implied)
+                  </div>
+                  <div className="space-y-1 text-[10.5px]">
+                    {auditData.bestMarkets.length > 0 ? (
+                      auditData.bestMarkets.map((m) => (
+                        <div key={m.name} className="flex items-center justify-between gap-2 font-mono">
+                          <span className="truncate text-[#EAECEF]">
+                            {m.name} <span className="text-[#848E9C]">({m.n})</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-[#0ECB81]">
+                            {m.hitPct}% ({m.edgePct >= 0 ? "+" : ""}
+                            {m.edgePct}%)
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[#848E9C]">Need 25+ settled legs per market</div>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] p-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#F6465D]">
+                    Weak / Bleeding Markets
+                  </div>
+                  <div className="space-y-1 text-[10.5px]">
+                    {auditData.weakMarkets.length > 0 ? (
+                      auditData.weakMarkets.map((m) => (
+                        <div key={m.name} className="flex items-center justify-between gap-2 font-mono">
+                          <span className="truncate text-[#EAECEF]">
+                            {m.name} <span className="text-[#848E9C]">({m.n})</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-[#F6465D]">
+                            {m.hitPct}% ({m.edgePct >= 0 ? "+" : ""}
+                            {m.edgePct}%)
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[#848E9C]">Need 25+ settled legs per market</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] p-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#0ECB81]">
+                    Strongest Leagues (vs Implied)
+                  </div>
+                  <div className="space-y-1 text-[10.5px]">
+                    {auditData.bestLeagues.length > 0 ? (
+                      auditData.bestLeagues.map((lg) => (
+                        <div key={lg.name} className="flex items-center justify-between gap-2 font-mono">
+                          <span className="truncate text-[#EAECEF]">
+                            {lg.name} <span className="text-[#848E9C]">({lg.n})</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-[#0ECB81]">
+                            {lg.hitPct}% ({lg.edgePct >= 0 ? "+" : ""}
+                            {lg.edgePct}%)
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[#848E9C]">Need 30+ settled legs per league</div>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] p-2.5">
+                  <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#F6465D]">
+                    Weakest Leagues
+                  </div>
+                  <div className="space-y-1 text-[10.5px]">
+                    {auditData.weakLeagues.length > 0 ? (
+                      auditData.weakLeagues.map((lg) => (
+                        <div key={lg.name} className="flex items-center justify-between gap-2 font-mono">
+                          <span className="truncate text-[#EAECEF]">
+                            {lg.name} <span className="text-[#848E9C]">({lg.n})</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-[#F6465D]">
+                            {lg.hitPct}% ({lg.edgePct >= 0 ? "+" : ""}
+                            {lg.edgePct}%)
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[#848E9C]">Need 30+ settled legs per league</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {auditData.saferSwaps.length > 0 ? (
+                <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2 text-[10.5px]">
+                  <span className="font-bold uppercase tracking-wider text-[#F0B90B]">
+                    Top Safer Swaps:{" "}
+                  </span>
+                  <span className="font-mono text-[#EAECEF]">
+                    {auditData.saferSwaps.map((s) => `${s.pattern} (${s.count})`).join(" · ")}
+                  </span>
+                </div>
+              ) : null}
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -1681,82 +2534,6 @@ export function ResultsHistoryView({
         </div>
       ) : showBook100Hist && hasBook100Hist ? (
         <div className="mt-4 space-y-3">
-          {/* Strategy Mode & Multiplier Switcher */}
-          <div className="space-y-2.5 rounded-xl border border-[#2B3139] bg-[#0B0E11] px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Ticket className="size-4 text-[#0ECB81]" />
-                <span className="text-xs font-bold text-[#EAECEF]">
-                  Book {formatBookTargetLabel(bookTargetView)} Accumulator Strategy
-                </span>
-                <span
-                  className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                    book100ViewMode === "big"
-                      ? "border border-[#F0B90B]/40 bg-[#F0B90B]/15 text-[#F0B90B]"
-                      : "border border-[#0ECB81]/40 bg-[#0ECB81]/15 text-[#0ECB81]"
-                  }`}
-                >
-                  {book100ViewMode === "big" ? "Big Odd Strategy" : "Low Odd Strategy"}
-                </span>
-              </div>
-              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setBook100ViewMode("low")}
-                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-bold transition-colors ${
-                    book100ViewMode === "low"
-                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Low Odd Slips
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setBook100ViewMode("big")}
-                  className={`cursor-pointer rounded-md px-3 py-1 text-xs font-bold transition-colors ${
-                    book100ViewMode === "big"
-                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Big Odd Slips
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5 border-t border-[#2B3139]/70 pt-2.5 sm:grid-cols-4 lg:grid-cols-7">
-              {BOOK_ODDS_TARGETS.map((tgt) => {
-                const st = bookStatsByTarget[tgt];
-                const active = bookTargetView === tgt;
-                const settled = st.won + st.lost;
-                const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
-                return (
-                  <button
-                    key={tgt}
-                    type="button"
-                    onClick={() => setBookTargetView(tgt)}
-                    className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                      active
-                        ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
-                        : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/50 hover:text-[#EAECEF]"
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span className="text-xs font-bold text-[#0ECB81]">Book {formatBookTargetLabel(tgt)}</span>
-                      <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
-                        {st.won}/{settled}
-                      </span>
-                    </div>
-                    <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                      {winPct}% · {st.count > settled ? `${settled}s/${st.count}r` : `${st.count}r`}
-                      {st.booked > 0 ? ` · ${st.booked}b` : ""}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 py-2">
@@ -1842,37 +2619,52 @@ export function ResultsHistoryView({
                 </div>
               </div>
 
+              {activeBook100Diag ? (
+                <div className="rounded-md border border-[#F6465D]/40 bg-[#F6465D]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#FCA5A5]">
+                  {activeBook100Diag.headline}
+                </div>
+              ) : null}
+
               <div className="divide-y divide-[#2B3139]/60">
-                {activeBook100Round.legs.map((leg, idx) => (
-                  <div
-                    key={`${leg.matchId}:${leg.marketId}:${leg.outcomeId}:${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[#848E9C]">
-                        <span className="font-semibold text-[#F0B90B]">{leg.leagueName}</span>
-                        <span>·</span>
-                        <span className="font-semibold text-[#EAECEF]">{leg.label}</span>
-                        <span className="text-[#0ECB81]">@{leg.odds.toFixed(2)}</span>
-                      </div>
-                      <div className="mt-0.5 truncate font-semibold text-[#EAECEF]">{leg.fixture}</div>
-                      {leg.actualDetail ? (
-                        <div className="font-mono text-[10px] text-[#848E9C]">{leg.actualDetail}</div>
-                      ) : null}
-                    </div>
-                    <span
-                      className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${
-                        leg.status === "hit"
-                          ? "border-[#0ECB81]/40 bg-[#0ECB81]/10 text-[#0ECB81]"
-                          : leg.status === "miss"
-                            ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D]"
-                            : "border-[#2B3139] bg-[#161A1E] text-[#848E9C]"
-                      }`}
+                {activeBook100Round.legs.map((leg, idx) => {
+                  const legDiag = leg.status === "miss" ? diagnoseLostLeg(leg) : null;
+                  return (
+                    <div
+                      key={`${leg.matchId}:${leg.marketId}:${leg.outcomeId}:${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
                     >
-                      {leg.status === "hit" ? "HIT" : leg.status === "miss" ? "MISS" : "WAIT"}
-                    </span>
-                  </div>
-                ))}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[#848E9C]">
+                          <span className="font-semibold text-[#F0B90B]">{leg.leagueName}</span>
+                          <span>·</span>
+                          <span className="font-semibold text-[#EAECEF]">{leg.label}</span>
+                          <span className="text-[#0ECB81]">@{leg.odds.toFixed(2)}</span>
+                        </div>
+                        <div className="mt-0.5 truncate font-semibold text-[#EAECEF]">{leg.fixture}</div>
+                        {leg.actualDetail ? (
+                          <div className="font-mono text-[10px] text-[#848E9C]">{leg.actualDetail}</div>
+                        ) : null}
+                        {legDiag ? (
+                          <div className="mt-0.5 text-[10px] text-[#FCA5A5]">
+                            {legDiag.reason}
+                            {legDiag.saferAlternative ? ` · Try ${legDiag.saferAlternative}` : ""}
+                          </div>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${
+                          leg.status === "hit"
+                            ? "border-[#0ECB81]/40 bg-[#0ECB81]/10 text-[#0ECB81]"
+                            : leg.status === "miss"
+                              ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D]"
+                              : "border-[#2B3139] bg-[#161A1E] text-[#848E9C]"
+                        }`}
+                      >
+                        {leg.status === "hit" ? "HIT" : leg.status === "miss" ? "MISS" : "WAIT"}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -1918,6 +2710,12 @@ export function ResultsHistoryView({
             </div>
           )}
         </div>
+      ) : hideSecondaryButtons && hasBook100Hist ? (
+        bookHistCollapseOpen || lastSeasonOpen ? null : (
+          <div className="mt-3 rounded-lg border border-dashed border-[#2B3139] bg-[#0B0E11] px-4 py-5 text-center text-xs text-[#848E9C]">
+            Click <span className="font-semibold text-[#0ECB81]">Book {formatBookTargetLabel(bookTargetView)}</span> or pick a matchday above to view a bet slip.
+          </div>
+        )
       ) : showExtraHist && enableExtraMarkets ? (() => {
         const EXTRA_HIST_TABS = [
           { id: "correct_score", label: "Correct Score" },

@@ -47,6 +47,10 @@ import {
   type SettledExtraCalibrationLegInput,
   BOOK_ODDS_TARGETS,
 } from "../src/lib/bang-book100.ts";
+import {
+  buildEngineAuditReport,
+  type BookEngineAuditReport,
+} from "../src/lib/book-engine-audit.ts";
 
 const BANG_API_BASE = "https://bet-api.bangbet.com/api/bet";
 const BANG_HUB_URL = "https://www.bangbet.com/ng/virtual";
@@ -69,7 +73,7 @@ const ODDS_BATCH_SIZE = 12;
 const MAX_SETTLED = 3_000;
 const MAX_PENDING_SNAPSHOTS = 1_200;
 const MAX_BOOK100_ROUNDS = 240;
-const BOOK_ALGO_VERSION = 7;
+const BOOK_ALGO_VERSION = 10;
 const PENDING_EXPIRE_MS = 60 * 60_000;
 const POLL_MAX_PER_TICK = 36;
 const POLL_BATCH_SIZE = 8;
@@ -2400,6 +2404,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
               waveMatches.length > prevMatchCount))
         ) {
           const plan = buildBook100WavePlan(waveMatches, {
+            provider: "bang",
             targetOdds: getBookTargetSolveOdds(target),
             minOdds: target,
             mode,
@@ -2618,7 +2623,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
             rName,
             rIso,
             sItems,
-            { mode, targetOdds, minOdds, calibration: bookCalibration, rngBrain },
+            { provider: "bang", mode, targetOdds, minOdds, calibration: bookCalibration, rngBrain },
           );
           if (reconstructed && reconstructed.totalOdds >= minOdds) {
             saved = {
@@ -3088,4 +3093,26 @@ export async function bookBangSelections(
     totalOdds,
     bookedLegs,
   };
+}
+
+export function getBangBookAuditReport(): BookEngineAuditReport {
+  const store = loadBook100Store();
+  const history = loadHistory();
+  const settledById = new Map<string, SpvSettledMatch>();
+  for (const m of history.settled) {
+    if (m?.eventId) settledById.set(m.eventId, m);
+  }
+  const graded: Book100RoundHistoryItem[] = [];
+  for (const rec of store.values()) {
+    graded.push(
+      gradeSavedBook100Round(
+        rec,
+        settledById,
+        rec.roundId,
+        rec.roundName,
+        rec.startTimeIso,
+      ),
+    );
+  }
+  return buildEngineAuditReport("bang", graded);
 }

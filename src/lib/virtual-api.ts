@@ -1460,6 +1460,7 @@ export interface VirtualDeskResponse {
   comebackRadar: VirtualUpcomingMatch[];
   recentResults: VirtualSettledMatch[];
   resultsMatchdays?: VirtualResultsMatchdaySummary[];
+  lastSeasonMatchdays?: VirtualResultsMatchdaySummary[];
   bookCalibration?: import("./bang-book100").BookCalibrationProfile;
   book100Rounds?: import("./bang-book100").Book100RoundHistoryItem[];
 }

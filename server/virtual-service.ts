@@ -30,6 +30,10 @@ import {
   type BookOddsTarget,
   type SettledCalibrationMatchInput,
 } from "../src/lib/bang-book100.ts";
+import {
+  buildEngineAuditReport,
+  type BookEngineAuditReport,
+} from "../src/lib/book-engine-audit.ts";
 
 export type HtFtCode =
   | "1/1"
@@ -65,7 +69,7 @@ const HISTORY_FILE = "virtual-history.json";
 const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
-const PAWA_BOOK_ALGO_VERSION = 7;
+const PAWA_BOOK_ALGO_VERSION = 10;
 const MAX_PAWA_BOOK100_ROUNDS = 160;
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
@@ -886,6 +890,7 @@ export interface VirtualDeskResponse {
   comebackRadar: VirtualUpcomingMatch[];
   recentResults: VirtualSettledMatch[];
   resultsMatchdays?: VirtualResultsMatchdaySummary[];
+  lastSeasonMatchdays?: VirtualResultsMatchdaySummary[];
   bookCalibration?: BookCalibrationProfile;
   book100Rounds?: Book100RoundHistoryItem[];
 }
@@ -5608,11 +5613,16 @@ function getSharedBetPawaTwinPool(
 function buildResultsMatchdayCatalog(
   sortedMatches: VirtualSettledMatch[],
   limit = 100,
+  currentSeasonOnly = true,
 ): VirtualResultsMatchdaySummary[] {
+  const targetSeasonId = currentSeasonOnly
+    ? (sortedMatches.find((m) => m.roundName)?.seasonId || "0")
+    : null;
   const map = new Map<string, VirtualResultsMatchdaySummary & { maxTs: number }>();
   for (const m of sortedMatches) {
     if (!m.roundName) continue;
     const seasonId = m.seasonId || "0";
+    if (targetSeasonId !== null && seasonId !== targetSeasonId) continue;
     const key = `${seasonId}:${m.roundName}`;
     const ts = Date.parse(m.startTimeIso) || 0;
     const prev = map.get(key);
@@ -5636,6 +5646,51 @@ function buildResultsMatchdayCatalog(
   }
   return [...map.values()]
     .sort((a, b) => b.maxTs - a.maxTs)
+    .slice(0, limit)
+    .map(({ maxTs: _ignored, ...rest }) => rest);
+}
+
+function buildPreviousSeasonMatchdayCatalog(
+  sortedMatches: VirtualSettledMatch[],
+  limit = 60,
+): VirtualResultsMatchdaySummary[] {
+  const currentSeasonId = sortedMatches.find((m) => m.roundName)?.seasonId || "0";
+  const prevSeasonId =
+    sortedMatches.find((m) => m.roundName && (m.seasonId || "0") !== currentSeasonId)?.seasonId || null;
+  if (!prevSeasonId) return [];
+  const map = new Map<string, VirtualResultsMatchdaySummary & { maxTs: number }>();
+  for (const m of sortedMatches) {
+    if (!m.roundName) continue;
+    const seasonId = m.seasonId || "0";
+    if (seasonId !== prevSeasonId) continue;
+    const key = `${seasonId}:${m.roundName}`;
+    const ts = Date.parse(m.startTimeIso) || 0;
+    const prev = map.get(key);
+    if (prev) {
+      prev.count += 1;
+      if (ts > prev.maxTs) {
+        prev.maxTs = ts;
+        prev.startTimeIso = m.startTimeIso;
+      }
+    } else {
+      map.set(key, {
+        key,
+        seasonId,
+        roundName: m.roundName,
+        label: `MD ${m.roundName}`,
+        count: 1,
+        startTimeIso: m.startTimeIso,
+        maxTs: ts,
+      });
+    }
+  }
+  return [...map.values()]
+    .sort((a, b) => {
+      const na = parseInt(a.roundName, 10);
+      const nb = parseInt(b.roundName, 10);
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+      return a.maxTs - b.maxTs;
+    })
     .slice(0, limit)
     .map(({ maxTs: _ignored, ...rest }) => rest);
 }
@@ -5960,8 +6015,11 @@ export function getVirtualResultsHistoryByMatchday(requestedKey?: string): {
     (a, b) => (Date.parse(b.startTimeIso) || 0) - (Date.parse(a.startTimeIso) || 0),
   );
   const matchdays = buildResultsMatchdayCatalog(sortedMatches, 135);
+  const lastSeasonMatchdays = buildPreviousSeasonMatchdayCatalog(sortedMatches, 60);
   const validKey =
-    requestedKey && matchdays.some((d) => d.key === requestedKey)
+    requestedKey &&
+    (matchdays.some((d) => d.key === requestedKey) ||
+      lastSeasonMatchdays.some((d) => d.key === requestedKey))
       ? requestedKey
       : (matchdays[0]?.key ?? "");
   const matches = validKey
@@ -6519,6 +6577,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       upcomingMatches,
       comebackRadar,
       resultsMatchdays: buildResultsMatchdayCatalog(analytics.sortedMatches, 135),
+      lastSeasonMatchdays: buildPreviousSeasonMatchdayCatalog(analytics.sortedMatches, 60),
       recentResults: (() => {
         const topCatalog = buildResultsMatchdayCatalog(analytics.sortedMatches, 3);
         const latestKey = topCatalog[0]?.key ?? "";
@@ -7506,6 +7565,7 @@ function solvePawaBook100SingleTask(
     prep.rIso,
     prep.archivedItems,
     {
+      provider: "pawa",
       mode: task.mode,
       targetOdds: getBookTargetSolveOdds(task.target),
       minOdds: task.target,
@@ -7688,7 +7748,10 @@ function buildPawaBook100History(
     oddsCountByMd.set(key, (oddsCountByMd.get(key) ?? 0) + 1);
   }
 
-  const catalog = buildResultsMatchdayCatalog(sortedMatches, 135);
+  const catalog = [
+    ...buildResultsMatchdayCatalog(sortedMatches, 135),
+    ...buildPreviousSeasonMatchdayCatalog(sortedMatches, 60),
+  ];
   const missingQueue: Array<{ key: string; roundName: string; startTs: number; hasArchivedOdds: boolean }> = [];
 
   for (const md of catalog) {
@@ -8278,6 +8341,15 @@ function saveDeskSnapshot(payload: VirtualDeskResponse): void {
     DESK_SNAPSHOT_FILE,
     JSON.stringify({ savedAtMs: Date.now(), payload }),
   ).catch(() => undefined);
+}
+
+export function getPawaBookAuditReport(): BookEngineAuditReport {
+  const store = loadPawaBook100Store();
+  const history = loadStore();
+  const oddsArchive = loadOddsArchive();
+  const settledById = buildSettledLookupMap(history.matches, oddsArchive);
+  const graded = gradePawaBook100StoreItems(store, settledById);
+  return buildEngineAuditReport("pawa", graded);
 }
 
 export function startVirtualBackgroundCollector(): void {

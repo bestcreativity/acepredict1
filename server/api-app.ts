@@ -61,6 +61,7 @@ import {
 } from "./ledger-service.ts";
 import {
   bookVirtualSelections,
+  getPawaBookAuditReport,
   getVirtualResultsHistoryByMatchday,
   gradeVirtualBookedRecords,
   isValidVirtualMarket,
@@ -69,6 +70,7 @@ import {
 } from "./virtual-service.ts";
 import {
   bookBangSelections,
+  getBangBookAuditReport,
   scanBangLab,
 } from "./bang-service.ts";
 import {
@@ -2336,6 +2338,24 @@ export function createApiApp(): express.Express {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to load matchday history.";
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get("/api/book-engine/audit", (req, res) => {
+    try {
+      const rawProvider = String(req.query.provider ?? "pawa").trim().toLowerCase();
+      if (rawProvider !== "pawa" && rawProvider !== "bang") {
+        res.status(400).json({ error: "Invalid provider parameter. Use 'pawa' or 'bang'." });
+        return;
+      }
+      const report =
+        rawProvider === "bang" ? getBangBookAuditReport() : getPawaBookAuditReport();
+      res.setHeader("Cache-Control", "no-store");
+      res.json(report);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Failed to compute engine audit report.";
       res.status(500).json({ error: message });
     }
   });

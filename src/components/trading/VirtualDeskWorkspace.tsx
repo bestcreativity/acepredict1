@@ -100,8 +100,8 @@ function formatClock(iso: string | undefined): string {
 }
 
 function formatMatchday(name: string | undefined, total?: number): string {
-  if (!name) return "MD --";
-  return total && total > 0 ? `MD ${name}/${total}` : `MD ${name}`;
+  if (!name) return "/--";
+  return total && total > 0 ? `/${name}` : `/${name}`;
 }
 
 function codeTone(code: HtFtCode): string {
@@ -719,6 +719,7 @@ export function VirtualDeskWorkspace() {
           book100Rounds={data?.book100Rounds}
           hideSecondaryButtons={BOOKING_ONLY_MODE}
           matchdayCatalog={data?.resultsMatchdays}
+          lastSeasonMatchdays={data?.lastSeasonMatchdays}
           activeMatchdayOverride={
             selectedHistoryMd && (data?.resultsMatchdays ?? []).some((d) => d.key === selectedHistoryMd)
               ? selectedHistoryMd
