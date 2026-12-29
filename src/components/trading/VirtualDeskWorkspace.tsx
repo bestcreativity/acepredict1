@@ -698,6 +698,8 @@ export function VirtualDeskWorkspace() {
           enableBooking
           bookingProvider="pawa"
           hideSecondaryButtons={BOOKING_ONLY_MODE}
+          isLoading={loading || refreshing}
+          onRefresh={() => void loadDesk(true)}
           onVirtualBooked={(rec) => void recordBookedTrade(rec, { alreadySavedOnServer: true })}
           onVirtualBook100Saved={() => void loadDesk(false, true)}
           getMatchUrl={(m) =>

@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  isServerlessRuntime,
   readDataFileTextSync,
   writeDataAtomicAsync,
   writeDataAtomicSync,
@@ -62,7 +63,10 @@ const BETPAWA_HEADERS: Record<string, string> = {
   "User-Agent":
     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
   "X-Pawa-Brand": "betpawa-nigeria",
-  Accept: "application/json",
+  Accept: "application/json, text/plain, */*",
+  "Accept-Language": "en-NG,en-US;q=0.9,en;q=0.8",
+  Origin: "https://www.betpawa.ng",
+  Referer: "https://www.betpawa.ng/virtual-sports?virtualTab=upcoming",
 };
 
 const HISTORY_FILE = "virtual-history.json";
@@ -1213,16 +1217,26 @@ function persistStore(store: VirtualHistoryStore): void {
 }
 
 async function fetchJson<T>(url: string, timeoutMs = 9_000): Promise<T | null> {
-  try {
-    const res = await fetch(url, {
-      headers: BETPAWA_HEADERS,
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: BETPAWA_HEADERS,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) {
+        return (await res.json()) as T;
+      }
+      if (res.status !== 429 && res.status < 500) {
+        return null;
+      }
+    } catch {
+      // retry once on transient network/timeout error
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
+  return null;
 }
 
 async function fetchSeasons(): Promise<{ actual: RawSeason[]; past: RawSeason[] }> {
@@ -6592,8 +6606,21 @@ export async function scanBetPawaVirtualDesk(options?: {
       book100Rounds,
     };
 
+    const existingWarm = deskCache?.payload ?? null;
+    if (
+      upcomingMatches.length === 0 &&
+      existingWarm &&
+      existingWarm.upcomingMatches.length > 0 &&
+      extraPastRounds === 0
+    ) {
+      deskCache = { fetchedAt: Date.now() - 10_000, payload: existingWarm };
+      return existingWarm;
+    }
+
     deskCache = { fetchedAt: Date.now(), payload };
-    saveDeskSnapshot(payload);
+    if (payload.upcomingMatches.length > 0) {
+      saveDeskSnapshot(payload);
+    }
     return payload;
   };
 
@@ -6603,10 +6630,17 @@ export async function scanBetPawaVirtualDesk(options?: {
 
   loadDeskSnapshot();
 
-  // Stale-While-Revalidate: Return warm cache immediately (sub-10ms response for Trading Card)
   if (deskCache && extraPastRounds === 0) {
-    if (!forceRefresh) {
-      if (now - deskCache.fetchedAt > 25_000 && !scanInflight) {
+    const cacheAgeMs = now - deskCache.fetchedAt;
+    const hasOpenFutureMatch = deskCache.payload.upcomingMatches.some((m) => {
+      const ms = Date.parse(m.matchStartIso || m.roundStartIso);
+      return Number.isFinite(ms) && ms > now + 5_000;
+    });
+    const serverlessNeedsFresh =
+      isServerlessRuntime() && (!hasOpenFutureMatch || cacheAgeMs > 45_000);
+
+    if (!forceRefresh && !serverlessNeedsFresh) {
+      if (cacheAgeMs > 25_000 && !scanInflight) {
         const bg = setTimeout(() => {
           if (scanInflight) return;
           scanInflight = run().finally(() => {
@@ -6617,7 +6651,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       }
       return deskCache.payload;
     }
-    if (now - deskCache.fetchedAt < 6_000) {
+    if (cacheAgeMs < 6_000) {
       return deskCache.payload;
     }
   }

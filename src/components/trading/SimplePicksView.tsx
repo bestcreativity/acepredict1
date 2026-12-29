@@ -902,6 +902,8 @@ export function SimplePicksView({
   bangCalibrated = false,
   hideSecondaryButtons = false,
   bookCalibration,
+  isLoading = false,
+  onRefresh,
 }: {
   upcomingMatches: VirtualUpcomingMatch[];
   upcomingRounds?: VirtualRoundSummary[];
@@ -920,6 +922,8 @@ export function SimplePicksView({
   bangCalibrated?: boolean;
   hideSecondaryButtons?: boolean;
   bookCalibration?: BookCalibrationProfile;
+  isLoading?: boolean;
+  onRefresh?: () => void;
 }) {
   const [selectedOutcome, setSelectedOutcome] = useState<TradingMarketTabId>("1x2");
   const [selectedExtraTab, setSelectedExtraTab] = useState<ExtraMarketTabId | null>(null);
@@ -3161,9 +3165,24 @@ export function SimplePicksView({
         <div className="mt-4 space-y-2.5 md:hidden">
           {ranked.length === 0 ? (
             <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-4 py-8 text-center text-xs text-[#848E9C]">
-              {filteredUpcoming.length === 0
-                ? "Loading live upcoming matches…"
-                : isOdds100
+              {filteredUpcoming.length === 0 ? (
+                isLoading ? (
+                  "Loading live upcoming matches…"
+                ) : (
+                  <div className="flex flex-col items-center gap-2">
+                    <span>No live upcoming matches received yet. Live feed may be transitioning between rounds.</span>
+                    {onRefresh ? (
+                      <button
+                        type="button"
+                        onClick={onRefresh}
+                        className="cursor-pointer rounded border border-[#F0B90B]/40 bg-[#F0B90B]/10 px-3 py-1 font-mono text-[11px] font-bold text-[#F0B90B] hover:bg-[#F0B90B]/20"
+                      >
+                        Retry Live Scan
+                      </button>
+                    ) : null}
+                  </div>
+                )
+              ) : isOdds100
                   ? `No matches in ${activeRoundOption?.label ?? "this round"} match >=3 settled full-odds twins at 100% yet.`
                   : selectedOutcome === "ttt"
                     ? `No matches in ${activeRoundOption?.label ?? "this round"} qualified under ${activeTttTab.label} yet.`
@@ -3358,9 +3377,24 @@ export function SimplePicksView({
               {ranked.length === 0 ? (
                 <tr>
                   <td colSpan={enableBooking ? 6 : 5} className="py-8 text-center text-[#848E9C]">
-                    {filteredUpcoming.length === 0
-                      ? "Loading live upcoming matches…"
-                      : isOdds100
+                    {filteredUpcoming.length === 0 ? (
+                      isLoading ? (
+                        "Loading live upcoming matches…"
+                      ) : (
+                        <div className="flex flex-col items-center gap-2">
+                          <span>No live upcoming matches received yet. Live feed may be transitioning between rounds.</span>
+                          {onRefresh ? (
+                            <button
+                              type="button"
+                              onClick={onRefresh}
+                              className="cursor-pointer rounded border border-[#F0B90B]/40 bg-[#F0B90B]/10 px-3 py-1 font-mono text-[11px] font-bold text-[#F0B90B] hover:bg-[#F0B90B]/20"
+                            >
+                              Retry Live Scan
+                            </button>
+                          ) : null}
+                        </div>
+                      )
+                    ) : isOdds100
                         ? `No matches in ${activeRoundOption?.label ?? "this round"} match >=3 settled full-odds twins at 100% yet.`
                         : selectedOutcome === "ttt"
                           ? `No matches in ${activeRoundOption?.label ?? "this round"} qualified under ${activeTttTab.label} yet.`

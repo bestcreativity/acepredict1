@@ -262,6 +262,8 @@ export function BangLabWorkspace() {
             enableBooking
             bangCalibrated
             hideSecondaryButtons={BOOKING_ONLY_MODE}
+            isLoading={loading || refreshing}
+            onRefresh={() => void loadLab(true)}
             getMatchUrl={(m) => m.matchdayUrl || "https://www.bangbet.com/ng/virtual"}
             roundPrefix="KO "
             nowMs={nowMs}

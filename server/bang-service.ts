@@ -1,4 +1,5 @@
 import {
+  isServerlessRuntime,
   readDataFileTextSync,
   writeDataAtomicAsync,
   writeDataAtomicSync,
@@ -57,8 +58,11 @@ const BANG_HUB_URL = "https://www.bangbet.com/ng/virtual";
 const BANG_HEADERS = {
   "User-Agent":
     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-  Accept: "application/json",
+  Accept: "application/json, text/plain, */*",
+  "Accept-Language": "en-NG,en-US;q=0.9,en;q=0.8",
   "Content-Type": "application/json",
+  Origin: "https://www.bangbet.com",
+  Referer: "https://www.bangbet.com/ng/virtual",
 };
 
 const HISTORY_FILE = "bang-virtual-history.json";
@@ -2723,9 +2727,19 @@ function triggerBangRefresh(): Promise<BangLabResponse> {
   if (inFlight) return inFlight;
   const task = fetchLiveBangLab()
     .then((result) => {
+      if (
+        result.upcomingMatches.length === 0 &&
+        cachedResp &&
+        cachedResp.upcomingMatches.length > 0
+      ) {
+        cachedAtMs = Date.now() - 15_000;
+        return { ...cachedResp, cached: true };
+      }
       cachedResp = result;
       cachedAtMs = Date.now();
-      saveBangSnapshot(result);
+      if (result.upcomingMatches.length > 0) {
+        saveBangSnapshot(result);
+      }
       return result;
     })
     .catch((err) => {
@@ -2744,15 +2758,24 @@ function triggerBangRefresh(): Promise<BangLabResponse> {
 export async function scanBangLab(forceRefresh = false): Promise<BangLabResponse> {
   loadBangSnapshot();
   const now = Date.now();
-  // Stale-While-Revalidate: return warm cache immediately and refresh asynchronously in background
   if (!forceRefresh && cachedResp) {
-    if (now - cachedAtMs >= CACHE_TTL_MS && !inFlight) {
-      const bg = setTimeout(() => {
-        if (!inFlight) void triggerBangRefresh().catch(() => undefined);
-      }, 50);
-      if (typeof bg.unref === "function") bg.unref();
+    const cacheAgeMs = now - cachedAtMs;
+    const hasOpenFutureMatch = cachedResp.upcomingMatches.some((m) => {
+      const ms = Date.parse(m.matchStartIso || m.roundStartIso);
+      return Number.isFinite(ms) && ms > now + 5_000;
+    });
+    const serverlessNeedsFresh =
+      isServerlessRuntime() && (!hasOpenFutureMatch || cacheAgeMs > 45_000);
+
+    if (!serverlessNeedsFresh) {
+      if (cacheAgeMs >= CACHE_TTL_MS && !inFlight) {
+        const bg = setTimeout(() => {
+          if (!inFlight) void triggerBangRefresh().catch(() => undefined);
+        }, 50);
+        if (typeof bg.unref === "function") bg.unref();
+      }
+      return { ...cachedResp, cached: true };
     }
-    return { ...cachedResp, cached: true };
   }
   return triggerBangRefresh();
 }
