@@ -904,8 +904,10 @@ function extractWaveMatchCandidates(
       marketId === "66" ||
       marketId === "23" ||
       marketId === "24" ||
-      marketId === "19" ||
-      (marketId === "18" && outcomeId === "13");
+      marketId === "14" || // 3W Hcp (-13.0% edge)
+      marketId === "52" || // High Half (-12.1% edge)
+      (marketId === "19" && outcomeId === "13") || // Home U1.5 (-12.5% edge)
+      (marketId === "19" && outcomeId === "12" && specifiers.includes("total=1.5")); // Home O1.5 (-12.8% edge)
 
     // Veto true bleeder extra markets in both Low & Big modes (and Exact Goals in Low) unless fallback pool is needed
     if (
@@ -1666,6 +1668,9 @@ function solveWaveWithTier(
 
   const lp = ctx?.learnedPenaltyMap;
   const checkMarketCap = mode === "low" && !allowConcentrationFallback;
+  const isBook10 = minOdds >= 9.5 && minOdds <= 10.5;
+  const recentDrawPct = ctx?.calibration?.recentWindow?.drawPct ?? 0;
+  const recentO25Pct = ctx?.calibration?.recentWindow?.o25Pct ?? 0;
 
   for (let mi = 0; mi < matches.length; mi++) {
     const cands = perMatchCands[mi];
@@ -1673,7 +1678,58 @@ function solveWaveWithTier(
     const leagueName = matches[mi].leagueName;
 
     // Precompute per-candidate scoring values once per match instead of inside the DP inner loop
-    const pre = cands.map((c) => {
+    const pre: Array<{
+      c: Book100Candidate;
+      logC: number;
+      baseDeltaObj: number;
+      mktCap: number;
+    }> = [];
+
+    for (let ci = 0; ci < cands.length; ci++) {
+      const c = cands[ci];
+
+      // Strictly isolated Book 10-only safeguard (never touches 1.5x, 2x, 5x, 20x, 50x, 100x)
+      let book10Adj = 0;
+      if (isBook10) {
+        const mid = c.leg.marketId;
+        const oid = c.leg.outcomeId;
+        if (ctx?.provider === "bang") {
+          if (!allowTrapFallback) {
+            if (mid === "21") continue; // Exact Goals: 12 single-leg kills (12.9%)
+            if (mid === "20" && oid === "13") continue; // Away U1.5: 0/8
+            if (c.marketKey === "away" && c.odds >= 1.9) continue; // Away (2): 20% (-20.4% edge)
+          }
+          if (c.marketKey === "bttsNo") book10Adj += 0.045;
+          else if (c.marketKey === "home") book10Adj += 0.025;
+          // Smart goal-wave gate for Over 3.5 on Bangbet Book 10
+          if (c.marketKey === "over35") {
+            if (c.odds < 2.6 && recentO25Pct >= 52) {
+              book10Adj += 0.04;
+            } else {
+              book10Adj -= 0.12;
+            }
+          }
+        } else if (ctx?.provider === "pawa") {
+          if (!allowTrapFallback) {
+            if (mid === "47" && oid === "418") continue; // HT/FT 1/1: 6 single-leg kills (-9.0%)
+            if (c.marketKey === "under25") continue; // Under 2.5: -15.3% edge
+            if (c.marketKey === "under15") continue; // Under 1.5: 0/4
+          }
+          if (c.marketKey === "over15" && c.odds < 1.32) book10Adj -= 0.085;
+          if (c.marketKey === "home") book10Adj += 0.032;
+          else if (c.marketKey === "bttsNo") book10Adj += 0.028;
+          else if (c.marketKey === "dc12") book10Adj += 0.015;
+          // Smart goal-wave gate for Over 3.5 on betPawa Book 10
+          if (c.marketKey === "over35") {
+            if (c.odds <= 2.35 && recentO25Pct >= 62) {
+              book10Adj += 0.055; // offset pawa trap penalty gently only during hot goal waves
+            } else {
+              book10Adj -= 0.06;
+            }
+          }
+        }
+      }
+
       const modeCandidateBonus =
         mode === "big"
           ? targetOdds <= 2.3 && c.odds >= 1.48 && c.odds <= 2.25
@@ -1693,7 +1749,6 @@ function solveWaveWithTier(
           (lp[`lg::${leagueName}`] ?? 0) +
           (lp[`band::${getOddsBucket(c.odds)}`] ?? 0)
         : 0;
-      const recentDrawPct = ctx?.calibration?.recentWindow?.drawPct ?? 0;
       const drawRegimeShield =
         recentDrawPct >= 32
           ? c.marketKey === "dc12"
@@ -1726,7 +1781,7 @@ function solveWaveWithTier(
           else if (lgLow.includes("english") || lgLow.includes("asian")) leagueRegimeAdj = 0.022;
         }
       }
-      return {
+      pre.push({
         c,
         logC: Math.log(c.odds),
         baseDeltaObj:
@@ -1734,10 +1789,12 @@ function solveWaveWithTier(
           modeCandidateBonus +
           learnedPenalty +
           drawRegimeShield +
-          leagueRegimeAdj,
+          leagueRegimeAdj +
+          book10Adj,
         mktCap: checkMarketCap ? getMaxPerMarketForTarget(c.marketKey, targetOdds) : 999,
-      };
-    });
+      });
+    }
+    if (pre.length === 0) continue;
 
     const next = new Map<number, DpState>();
     const relax = (b: number, st: DpState) => {
@@ -1839,13 +1896,15 @@ function scorePortfolioPlan(
   const avgTwin = state.twinBoostSum / legN;
   const trueProb = clamp(state.prob, 0.0001, 0.99);
 
-  // Strict unbiased evaluation with tight odds discipline (Book 1.50 <=1.62=69%, Book 10 tight=12.4%+ vs >10.6=2.2%!)
+  // Strict unbiased evaluation with tight odds discipline (Book 10 strictly capped against >11.8x overshoot)
+  const isBook10Score = targetOdds >= 8.5 && targetOdds <= 14;
   const overshootBase =
     targetOdds <= 1.65 ? 1.55 : targetOdds <= 2.2 ? targetOdds * 1.015 : targetOdds * 1.055;
   const overshootSlope =
-    targetOdds <= 1.65 ? 3.8 : targetOdds <= 2.2 ? 2.1 : targetOdds <= 14 ? 1.45 : 1.0;
+    targetOdds <= 1.65 ? 3.8 : targetOdds <= 2.2 ? 2.1 : isBook10Score ? 1.85 : 1.0;
   const overshootCost =
-    totalOdds > overshootBase ? Math.log(totalOdds / overshootBase) * overshootSlope : 0;
+    (totalOdds > overshootBase ? Math.log(totalOdds / overshootBase) * overshootSlope : 0) +
+    (isBook10Score && totalOdds > 11.8 ? Math.log(totalOdds / 11.8) * 3.4 : 0);
   const legVigDrag = legN * (mode === "low" ? 0.022 : 0.03);
   const calLift = avgCal * 0.55;
   const twinLift = avgTwin * 0.45;
@@ -2071,6 +2130,240 @@ export function buildBook100Plan(
   plans.sort((a, b) => {
     const gDiff = (b.roundQuality?.score ?? 50) - (a.roundQuality?.score ?? 50);
     if (opts?.skipWeakRounds && Math.abs(gDiff) >= 10) return gDiff;
+    return b.objectiveScore - a.objectiveScore;
+  });
+  return plans[0];
+}
+
+/**
+ * Dedicated Book 10 (Over 3.5) builder: strictly isolated from the primary Book 10 button
+ * and all other book targets. Picks ONLY Over 3.5 legs using full Poisson, calibration,
+ * RNG-brain, twin-pattern, league-goal, and line-move analysis — maximum 3 legs, >= 10x odds.
+ */
+export function buildBook10Over35Plan(
+  upcomingMatches: VirtualUpcomingMatch[],
+  opts?: {
+    nowMs?: number;
+    preferredRoundId?: string;
+    excludedRoundIds?: Set<string>;
+    excludedMatchIds?: Set<string>;
+    minOdds?: number;
+    maxLegs?: number;
+    calibration?: BookCalibrationProfile;
+    rngBrain?: VirtualRngBrain;
+    provider?: "pawa" | "bang";
+  },
+): Book100WavePlan | null {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const minOdds = opts?.minOdds ?? 10.0;
+  const maxLegs = Math.min(3, Math.max(2, opts?.maxLegs ?? 3));
+  const cal = opts?.calibration;
+  const provider = opts?.provider;
+
+  const byWave = new Map<string, VirtualUpcomingMatch[]>();
+  for (const m of upcomingMatches) {
+    if (opts?.excludedRoundIds?.has(m.roundId)) continue;
+    if (opts?.excludedMatchIds?.has(m.id)) continue;
+    const arr = byWave.get(m.roundId) ?? [];
+    arr.push(m);
+    byWave.set(m.roundId, arr);
+  }
+
+  const waveEntries = [...byWave.entries()]
+    .map(([roundId, matches]) => ({
+      roundId,
+      matches,
+      startMs: Math.min(...matches.map(parseStartMs).filter((t) => t > 0)),
+    }))
+    .filter((w) => Number.isFinite(w.startMs) && w.startMs > nowMs + 15_000)
+    .sort((a, b) => a.startMs - b.startMs);
+
+  const comfortableWaves = waveEntries.filter((w) => w.startMs >= nowMs + 25_000);
+  const poolWaves = comfortableWaves.length > 0 ? comfortableWaves : waveEntries;
+
+  interface O35Cand {
+    leg: BangBookSelectionInput;
+    odds: number;
+    prob: number;
+    edge: number;
+    score: number;
+    calRes: number;
+    twinBoost: number;
+  }
+
+  const evaluateWave = (matches: VirtualUpcomingMatch[]): Book100WavePlan | null => {
+    const cands: O35Cand[] = [];
+    for (const m of matches) {
+      const pm = m.poissonModel;
+      const t35 = m.totals?.find((t) => t.line === "3.5");
+      if (!pm || !t35 || !Number.isFinite(t35.over) || t35.over < 1.75 || t35.over > 6.0) continue;
+
+      const odds = Math.round(t35.over * 100) / 100;
+      const imp = 1 / odds;
+      const estFairImp = clamp(imp / 1.065, 0.03, 0.85);
+      const rawProb = clamp((pm.pOver35 ?? imp * 100) / 100, 0.05, 0.88);
+      const anchoredProb = rawProb * 0.72 + estFairImp * 0.28;
+
+      const lg = (m.leagueName || "").toLowerCase();
+      const baseRes = cal?.byMarket.over35?.residual ?? PRIOR_MARKET_RESIDUALS.over35 ?? -0.035;
+      const bandStat = cal?.byOddsBandMarket?.[`over35|${getOddsBucket(odds)}`];
+      const lmStat = cal?.byLeagueMarket[`${m.leagueName}|over35`];
+      const leagueRes = cal?.byLeague[m.leagueName]?.residual ?? 0;
+      let marketRes = baseRes;
+      if (bandStat && bandStat.n >= 10) marketRes = bandStat.residual * 0.6 + baseRes * 0.4;
+      else if (lmStat && lmStat.n >= 10) marketRes = lmStat.residual * 0.7 + baseRes * 0.3;
+
+      // Full multi-signal analysis: Twins + RNG Brain + Pre-kickoff steam + League goal tendencies
+      const twins = collectTwinSignals(m);
+      const twinSig = computeTwinMatchScore("over35", undefined, twins, pm);
+      const rngSig = computeRngBrainAdjust("over35", m, opts?.rngBrain, cal);
+      const lineMove = m.marketMoves?.over35 ?? 0;
+      const steamAdj = Math.abs(lineMove) >= 0.015 ? clamp(lineMove * 0.45, -0.04, 0.035) : 0;
+
+      // Expected goals lift from Poisson attack/defense totals (lambdaHome + lambdaAway)
+      const expGoals = (pm.lambdaHome ?? 0) + (pm.lambdaAway ?? 0);
+      const xgBonus = expGoals >= 3.3 ? 0.085 : expGoals >= 2.95 ? 0.045 : expGoals < 2.4 ? -0.065 : 0;
+
+      let leagueGoalBonus = 0;
+      if (provider === "bang") {
+        if (lg.includes("world")) leagueGoalBonus = 0.05;
+        else if (lg.includes("asian") || lg.includes("english")) leagueGoalBonus = 0.025;
+        else if (lg.includes("bundes") || lg.includes("champions")) leagueGoalBonus = -0.045;
+      } else if (provider === "pawa") {
+        if (lg.includes("dutch") || lg.includes("netherland")) leagueGoalBonus = 0.06;
+        else if (lg.includes("german")) leagueGoalBonus = 0.035;
+        else if (lg.includes("portugu") || lg.includes("french")) leagueGoalBonus = 0.02;
+        else if (lg.includes("italian")) leagueGoalBonus = -0.025;
+      }
+
+      // Sweet band preference (short Over 3.5 wins most consistently inside <=3 legs)
+      const bandBonus =
+        odds >= 1.95 && odds <= 2.65
+          ? 0.075
+          : odds > 2.65 && odds <= 3.3
+            ? 0.02
+            : odds > 3.85
+              ? -0.08
+              : 0;
+
+      const pCal = clamp(
+        anchoredProb + clamp(marketRes * 0.4 + leagueRes * 0.2, -0.06, 0.06) + twinSig.probBoost + rngSig.probAdj,
+        0.06,
+        0.85,
+      );
+      const edge = pCal - imp;
+      const score =
+        Math.log(pCal) +
+        clamp(edge, -0.1, 0.14) * 1.15 +
+        xgBonus +
+        leagueGoalBonus +
+        bandBonus +
+        twinSig.objBoost +
+        rngSig.objAdj +
+        steamAdj;
+
+      const startTimeIso = m.matchStartIso || m.roundStartIso;
+      cands.push({
+        leg: {
+          matchId: m.id,
+          marketId: "18",
+          outcomeId: "12",
+          specifiers: "total=3.5&",
+          label: "Over 3.5",
+          fixture: m.fixture,
+          leagueName: m.leagueName,
+          odds,
+          roundId: m.roundId,
+          startTimeIso,
+        },
+        odds,
+        prob: pCal,
+        edge,
+        score,
+        calRes: marketRes,
+        twinBoost: twinSig.objBoost,
+      });
+    }
+
+    if (cands.length < 2) return null;
+    // Keep the top 14 highest-scoring analyzed Over 3.5 candidates for exact combinatorial search
+    cands.sort((a, b) => b.score - a.score);
+    const pool = cands.slice(0, 14);
+
+    let best: { legs: O35Cand[]; totalOdds: number; prob: number; obj: number } | null = null;
+    const consider = (combo: O35Cand[]) => {
+      if (combo.length < 2 || combo.length > maxLegs) return;
+      const rawOdds = combo.reduce((p, x) => p * x.odds, 1);
+      const totalOdds = Math.round(rawOdds * 100) / 100;
+      if (totalOdds < minOdds) return;
+      const prob = combo.reduce((p, x) => p * x.prob, 1);
+      const avgScore = combo.reduce((s, x) => s + x.score, 0) / combo.length;
+      const overshootPen = totalOdds > 13.5 ? Math.log(totalOdds / 13.5) * 1.65 : 0;
+      // Slight diversity bonus for distinct leagues inside the 2–3 leg slip
+      const uniqueLgs = new Set(combo.map((x) => x.leg.leagueName)).size;
+      const divBonus = uniqueLgs === combo.length ? 0.04 : 0;
+      const obj = Math.log(clamp(prob, 0.0005, 0.99)) + avgScore * 0.6 + divBonus - overshootPen;
+      if (!best || obj > best.obj) {
+        best = { legs: combo, totalOdds, prob, obj };
+      }
+    };
+
+    // Exhaustive exact search for 2-leg and 3-leg combos (at most 14 choose 2 + 14 choose 3 = 455 checks!)
+    for (let i = 0; i < pool.length; i++) {
+      for (let j = i + 1; j < pool.length; j++) {
+        consider([pool[i], pool[j]]);
+        if (maxLegs >= 3) {
+          for (let k = j + 1; k < pool.length; k++) {
+            consider([pool[i], pool[j], pool[k]]);
+          }
+        }
+      }
+    }
+
+    if (!best) return null;
+    const chosen = best as { legs: O35Cand[]; totalOdds: number; prob: number; obj: number };
+    const winProbPct = Math.round(chosen.prob * 10000) / 100;
+    const marketKeys = chosen.legs.map(() => "over35");
+    const roundQuality = evaluateRoundQuality({
+      legsCount: chosen.legs.length,
+      totalOdds: chosen.totalOdds,
+      winProbPct,
+      targetOdds: minOdds,
+      marketKeys,
+      leagueNames: chosen.legs.map((l) => l.leg.leagueName || ""),
+      provider,
+      calibration: cal,
+    });
+
+    return {
+      roundId: matches[0].roundId,
+      roundName: matches[0].roundName,
+      startTimeIso: matches[0].matchStartIso || matches[0].roundStartIso,
+      mode: "big",
+      legs: chosen.legs.map((x) => x.leg),
+      totalOdds: chosen.totalOdds,
+      winProbPct,
+      maxTierOdd: Math.max(...chosen.legs.map((x) => x.odds)),
+      objectiveScore: chosen.obj,
+      strategy: "edge_band",
+      roundQuality,
+    };
+  };
+
+  const plans: Book100WavePlan[] = [];
+  for (const w of poolWaves) {
+    const plan = evaluateWave(w.matches);
+    if (plan) plans.push(plan);
+  }
+  if (plans.length === 0) return null;
+
+  // Prefer the requested round if valid, otherwise best objective across open simultaneous waves
+  plans.sort((a, b) => {
+    if (opts?.preferredRoundId) {
+      const ap = a.roundId === opts.preferredRoundId ? 1 : 0;
+      const bp = b.roundId === opts.preferredRoundId ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+    }
     return b.objectiveScore - a.objectiveScore;
   });
   return plans[0];

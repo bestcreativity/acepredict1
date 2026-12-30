@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Clock, Copy, Dices, ExternalLink, Play, ShieldCheck, Sparkles, Square, Ticket, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clock, Copy, Dices, ExternalLink, Play, Sparkles, Square, Ticket, Trash2 } from "lucide-react";
 import { RngBrainPanel } from "@/components/trading/RngBrainPanel";
 import {
   bookBangLabClient,
@@ -8,17 +8,14 @@ import {
 } from "@/lib/bang-api";
 import {
   buildBook100Plan,
-  buildInsuranceSplitPlan,
-  buildSaferStepDownPlan,
+  buildBook10Over35Plan,
   formatBookTargetLabel,
   getBookTargetSolveOdds,
   type Book100Mode,
   type BookCalibrationProfile,
   type BookOddsTarget,
-  type InsuranceSplitPlan,
   BOOK_ODDS_TARGETS,
 } from "@/lib/bang-book100";
-import type { RoundQualityAssessment } from "@/lib/book-engine-audit";
 import {
   BEST_INCLUDED_MARKETS,
   EXTRA_MARKET_TABS,
@@ -943,6 +940,8 @@ export function SimplePicksView({
   const [book100Busy, setBook100Busy] = useState(false);
   const [book100Mode, setBook100Mode] = useState<Book100Mode>("low");
   const [activeBookTarget, setActiveBookTarget] = useState<BookOddsTarget>(100);
+  const [activeBook10O35, setActiveBook10O35] = useState(false);
+  const [book10O35Busy, setBook10O35Busy] = useState(false);
   const [bookOddsCollapseOpen, setBookOddsCollapseOpen] = useState(false);
   const [bookingTargetBusy, setBookingTargetBusy] = useState<BookOddsTarget | null>(null);
   const [bookingError, setBookingError] = useState<string | null>(null);
@@ -974,31 +973,6 @@ export function SimplePicksView({
   const lastSeenBookedAtRef = useRef<string | null>(null);
   const isPawaBooking = bookingProvider === "pawa";
   const providerLabel = isPawaBooking ? "betPawa" : "Bangbet";
-  const [lastRoundQuality, setLastRoundQuality] = useState<RoundQualityAssessment | null>(null);
-  const [stepDownNote, setStepDownNote] = useState<string | null>(null);
-  const [insuranceSplit, setInsuranceSplit] = useState<InsuranceSplitPlan | null>(null);
-  const [insuranceBusy, setInsuranceBusy] = useState(false);
-  const [insurancePawaResult, setInsurancePawaResult] = useState<VirtualBookingResponse | null>(null);
-  const [insuranceBangResult, setInsuranceBangResult] = useState<BangBookResponse | null>(null);
-  const [skipWeakRounds, setSkipWeakRounds] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem("ace_skip_weak_rounds");
-      return saved === null ? true : saved === "1";
-    } catch {
-      return true;
-    }
-  });
-  const toggleSkipWeakRounds = () => {
-    setSkipWeakRounds((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("ace_skip_weak_rounds", next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
 
   const applyAutoBookSnapshot = useCallback(
     (data: {
@@ -1215,61 +1189,6 @@ export function SimplePicksView({
     setBookingError(null);
     setBookingResult(null);
     setPawaSlipResult(null);
-    setLastRoundQuality(null);
-    setStepDownNote(null);
-    setInsuranceSplit(null);
-    setInsurancePawaResult(null);
-    setInsuranceBangResult(null);
-  };
-
-  const handleSaferStepDown = () => {
-    if (selectedLegsList.length === 0) return;
-    const result = buildSaferStepDownPlan(selectedLegsList, upcomingMatches, bookCalibration);
-    if (!result) return;
-    const nextMap: Record<string, BangBookSelectionInput> = {};
-    for (const l of result.legs) {
-      nextMap[l.matchId] = l;
-    }
-    setSelectedLegs(nextMap);
-    setLastRoundQuality(result.roundQuality);
-    setStepDownNote(result.summary);
-    setInsuranceSplit(null);
-    setInsurancePawaResult(null);
-    setInsuranceBangResult(null);
-    setBookingResult(null);
-    setPawaSlipResult(null);
-    setBookingError(null);
-  };
-
-  const handleInsuranceSplit = () => {
-    if (selectedLegsList.length < 2) return;
-    const split = buildInsuranceSplitPlan(selectedLegsList, upcomingMatches, bookCalibration);
-    if (!split) return;
-    setInsuranceSplit(split);
-    setInsurancePawaResult(null);
-    setInsuranceBangResult(null);
-  };
-
-  const handleBookInsuranceBackup = async () => {
-    if (!insuranceSplit || insuranceSplit.backupLegs.length === 0 || insuranceBusy) return;
-    setInsuranceBusy(true);
-    setBookingError(null);
-    try {
-      if (isPawaBooking) {
-        const res = await bookPawaLegs(
-          insuranceSplit.backupLegs,
-          `Pawa Lab Insurance Backup (${insuranceSplit.backupOdds.toFixed(2)}x)`,
-        );
-        setInsurancePawaResult(res);
-      } else {
-        const res = await bookBangLabClient(insuranceSplit.backupLegs);
-        setInsuranceBangResult(res);
-      }
-    } catch (err) {
-      setBookingError(err instanceof Error ? err.message : "Backup slip booking failed.");
-    } finally {
-      setInsuranceBusy(false);
-    }
   };
 
   const handleCopyBookingCode = async (code: string) => {
@@ -1480,22 +1399,15 @@ export function SimplePicksView({
           mode: book100Mode,
           calibration: bookCalibration,
           rngBrain,
-          skipWeakRounds,
+          skipWeakRounds: true,
         });
 
         if (!plan || plan.legs.length === 0 || plan.totalOdds < minOdds) {
           lastError =
             lastError ??
-            (skipWeakRounds
-              ? `No non-SKIP wave currently has ${minOdds}+ open odds. Wait for the next round or turn off Skip Weak.`
-              : `No simultaneous kickoff wave currently has ${minOdds}+ open odds. Wait for the next round.`);
+            `No simultaneous kickoff wave currently meets ${minOdds}+ quality odds. Wait for the next round.`;
           break;
         }
-        setLastRoundQuality(plan.roundQuality ?? null);
-        setStepDownNote(null);
-        setInsuranceSplit(null);
-        setInsurancePawaResult(null);
-        setInsuranceBangResult(null);
 
         const nextLegs: Record<string, BangBookSelectionInput> = {};
         for (const leg of plan.legs) {
@@ -1557,6 +1469,80 @@ export function SimplePicksView({
     } finally {
       setBook100Busy(false);
       setBookingTargetBusy(null);
+    }
+  };
+
+  const handleBook10Over35 = async () => {
+    if (book100Busy || bookingBusy || book10O35Busy) return;
+    setActiveBook10O35(true);
+    setBook100Busy(true);
+    setBook10O35Busy(true);
+    setBookingTargetBusy(null);
+    setBookingError(null);
+    setBookingResult(null);
+    setPawaSlipResult(null);
+
+    try {
+      const excludedRoundIds = new Set<string>();
+      let lastError: string | null = null;
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const plan = buildBook10Over35Plan(upcomingMatches, {
+          provider: isPawaBooking ? "pawa" : "bang",
+          nowMs: Date.now(),
+          preferredRoundId: activeRoundId,
+          excludedRoundIds,
+          minOdds: 10,
+          maxLegs: 3,
+          calibration: bookCalibration,
+          rngBrain,
+        });
+
+        if (!plan || plan.legs.length === 0 || plan.legs.length > 3 || plan.totalOdds < 10) {
+          lastError =
+            lastError ??
+            "No simultaneous kickoff wave currently has a 2–3 leg Over 3.5 slip at 10+ odds. Wait for the next round.";
+          break;
+        }
+
+        const nextLegs: Record<string, BangBookSelectionInput> = {};
+        for (const leg of plan.legs) {
+          nextLegs[leg.matchId] = leg;
+        }
+        setSelectedRoundId(plan.roundId);
+        setSelectedLegs(nextLegs);
+
+        try {
+          if (isPawaBooking) {
+            const res = await bookPawaLegs(
+              plan.legs,
+              `Pawa Lab Book 10 (Over 3.5 · ${plan.legs.length} legs)`,
+            );
+            setPawaSlipResult(res);
+            setBookOddsCollapseOpen(false);
+            return;
+          }
+          const res = await bookBangLabClient(plan.legs, {
+            minTotalOdds: 10,
+          });
+          if (res.totalOdds >= 10) {
+            setBookingResult(res);
+            setBookOddsCollapseOpen(false);
+            return;
+          }
+          lastError = `Live Over 3.5 odds settled at ${res.totalOdds.toFixed(2)} (< 10).`;
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : "Book 10 over 3.5 failed.";
+        }
+        excludedRoundIds.add(plan.roundId);
+      }
+
+      setBookingError(
+        lastError ?? "Could not lock a 2–3 leg Over 3.5 slip at 10+ odds on a simultaneous round.",
+      );
+    } finally {
+      setBook100Busy(false);
+      setBook10O35Busy(false);
     }
   };
 
@@ -2117,9 +2103,13 @@ export function SimplePicksView({
                     >
                       <Ticket className="size-3.5" />
                       <span>
-                        {bookingTargetBusy !== null
-                          ? `Booking ${formatBookTargetLabel(bookingTargetBusy)}...`
-                          : `Book ${formatBookTargetLabel(activeBookTarget)}`}
+                        {book10O35Busy
+                          ? "Booking 10 (o3.5)..."
+                          : bookingTargetBusy !== null
+                            ? `Booking ${formatBookTargetLabel(bookingTargetBusy)}...`
+                            : activeBook10O35
+                              ? "Book 10"
+                              : `Book ${formatBookTargetLabel(activeBookTarget)}`}
                       </span>
                       {bookOddsCollapseOpen ? (
                         <ChevronUp className="size-3.5" />
@@ -2205,19 +2195,6 @@ export function SimplePicksView({
                           </div>
                           <button
                             type="button"
-                            onClick={toggleSkipWeakRounds}
-                            title="Automatically skip SKIP-graded / high-draw waves before booking"
-                            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-bold transition-colors ${
-                              skipWeakRounds
-                                ? "border-[#38BDF8]/60 bg-[#38BDF8]/15 text-[#38BDF8]"
-                                : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:text-[#EAECEF]"
-                            }`}
-                          >
-                            <ShieldCheck className="size-3" />
-                            <span>{skipWeakRounds ? "Skip Weak: ON" : "Skip Weak"}</span>
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => setBookOddsCollapseOpen(false)}
                             className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
                           >
@@ -2226,16 +2203,19 @@ export function SimplePicksView({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-                        {BOOK_ODDS_TARGETS.map((tgt) => {
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+                        {BOOK_ODDS_TARGETS.flatMap((tgt) => {
                           const isBusyThis = bookingTargetBusy === tgt;
-                          const isSelected = activeBookTarget === tgt;
+                          const isSelected = !activeBook10O35 && activeBookTarget === tgt;
                           const tgtLabel = formatBookTargetLabel(tgt);
-                          return (
+                          const btn = (
                             <button
                               key={tgt}
                               type="button"
-                              onClick={() => void handleBookOddsTarget(tgt)}
+                              onClick={() => {
+                                setActiveBook10O35(false);
+                                void handleBookOddsTarget(tgt);
+                              }}
                               disabled={book100Busy || bookingBusy}
                               className={`group flex flex-col items-start rounded-lg border p-2.5 text-left transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
                                 isSelected
@@ -2268,6 +2248,38 @@ export function SimplePicksView({
                               </span>
                             </button>
                           );
+                          if (tgt !== 10) return [btn];
+                          const o35Btn = (
+                            <button
+                              key="10-over35"
+                              type="button"
+                              onClick={() => void handleBook10Over35()}
+                              disabled={book100Busy || bookingBusy || book10O35Busy}
+                              className={`group flex flex-col items-start rounded-lg border p-2.5 text-left transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                                activeBook10O35
+                                  ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF] ring-1 ring-[#F0B90B]"
+                                  : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:bg-[#1C2127] hover:text-[#EAECEF]"
+                              }`}
+                            >
+                              <div className="flex w-full items-center justify-between gap-1">
+                                <div className="flex flex-col leading-none">
+                                  <span className="text-xs font-bold text-[#0ECB81] group-hover:text-[#25E096]">
+                                    {book10O35Busy ? "Booking 10..." : "Book 10"}
+                                  </span>
+                                  <span className="mt-0.5 text-[9px] font-medium lowercase leading-none tracking-tight text-[#848E9C]">
+                                    over 3.5
+                                  </span>
+                                </div>
+                                <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
+                                  ≥10x
+                                </span>
+                              </div>
+                              <span className="mt-1 text-[10px] text-[#848E9C]">
+                                Max 3 legs · O3.5
+                              </span>
+                            </button>
+                          );
+                          return [btn, o35Btn];
                         })}
                       </div>
                     </div>
@@ -2647,24 +2659,6 @@ export function SimplePicksView({
                     <span className="font-mono text-xs font-bold text-[#F0B90B]">
                       @{selectedCombinedOdds.toFixed(2)}
                     </span>
-                    {lastRoundQuality ? (
-                      <span
-                        title={lastRoundQuality.reasons.join(" · ")}
-                        className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-                          lastRoundQuality.grade === "A"
-                            ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
-                            : lastRoundQuality.grade === "B"
-                              ? "border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#38BDF8]"
-                              : lastRoundQuality.grade === "C"
-                                ? "border-[#F0B90B]/50 bg-[#F0B90B]/15 text-[#F0B90B]"
-                                : "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
-                        }`}
-                      >
-                        {lastRoundQuality.grade === "SKIP"
-                          ? `SKIP · ${lastRoundQuality.score}`
-                          : `Grade ${lastRoundQuality.grade} · ${lastRoundQuality.score}`}
-                      </span>
-                    ) : null}
                     {slipHealth.earliestClock ? (
                       <span
                         className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
@@ -2687,28 +2681,6 @@ export function SimplePicksView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {selectedLegsList.length >= 2 && selectedCombinedOdds >= 6.5 ? (
-                  <button
-                    type="button"
-                    onClick={handleInsuranceSplit}
-                    title="Generate a hedged 4x–6x companion backup slip from this 10x+ ticket to cover 1-leg misses"
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#F0B90B]/50 bg-[#F0B90B]/10 px-2.5 font-mono text-[11px] font-bold text-[#F0B90B] transition-colors hover:bg-[#F0B90B]/20"
-                  >
-                    <Copy className="size-3" />
-                    <span>Split Backup</span>
-                  </button>
-                ) : null}
-                {selectedLegsList.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={handleSaferStepDown}
-                    title="Upgrade the riskiest leg (e.g. Home 1 → DC 1X, Under 1.5 → Under 2.5) or drop it to turn near-misses into wins"
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#38BDF8]/50 bg-[#38BDF8]/10 px-2.5 font-mono text-[11px] font-bold text-[#38BDF8] transition-colors hover:bg-[#38BDF8]/20"
-                  >
-                    <ShieldCheck className="size-3.5" />
-                    <span>Safer</span>
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   onClick={clearBookLegs}
@@ -2741,90 +2713,6 @@ export function SimplePicksView({
                 </button>
               </div>
             </div>
-
-            {stepDownNote ? (
-              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2.5 py-1.5 text-[11px] font-medium text-[#7DD3FC]">
-                <span>{stepDownNote}</span>
-                <button
-                  type="button"
-                  onClick={() => setStepDownNote(null)}
-                  className="cursor-pointer text-[10px] text-[#848E9C] hover:text-[#EAECEF]"
-                >
-                  Dismiss
-                </button>
-              </div>
-            ) : null}
-
-            {insuranceSplit ? (
-              <div className="mt-2 rounded-lg border border-[#F0B90B]/40 bg-[#161A1E] p-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-bold text-[#F0B90B]">
-                      <span>Insurance Backup ({insuranceSplit.backupLegs.length} legs)</span>
-                      <span className="text-[#0ECB81]">@{insuranceSplit.backupOdds.toFixed(2)}</span>
-                      <span className="text-[10px] text-[#848E9C]">
-                        Grade {insuranceSplit.roundQuality.grade} · {insuranceSplit.roundQuality.score}
-                      </span>
-                    </div>
-                    <p className="text-[10.5px] text-[#848E9C]">{insuranceSplit.summary}</p>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleBookInsuranceBackup()}
-                      disabled={insuranceBusy}
-                      className="cursor-pointer rounded border border-[#0ECB81]/60 bg-[#0ECB81]/15 px-2.5 py-1 font-mono text-[10.5px] font-bold text-[#0ECB81] hover:bg-[#0ECB81]/25 disabled:opacity-50"
-                    >
-                      {insuranceBusy ? "Booking..." : "Book Backup"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInsuranceSplit(null)}
-                      className="cursor-pointer text-[10px] text-[#848E9C] hover:text-[#EAECEF]"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {insuranceSplit.backupLegs.map((bl) => (
-                    <span
-                      key={bl.matchId}
-                      className="inline-flex items-center gap-1 rounded border border-[#2B3139] bg-[#0B0E11] px-2 py-0.5 font-mono text-[10px] text-[#EAECEF]"
-                    >
-                      <span className="max-w-[120px] truncate font-sans">{bl.fixture || bl.matchId}</span>
-                      <span className="text-[#0ECB81]">{bl.label}</span>
-                      <span className="text-[#F0B90B]">@{bl.odds?.toFixed(2)}</span>
-                    </span>
-                  ))}
-                </div>
-                {insuranceBangResult?.bookingCode || insurancePawaResult?.shareCode ? (
-                  <div className="mt-1.5 flex items-center gap-2 font-mono text-[10.5px] font-bold text-[#0ECB81]">
-                    <span>
-                      Backup Code:{" "}
-                      {insuranceBangResult?.bookingCode || insurancePawaResult?.shareCode}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyBookingCode(
-                          insuranceBangResult?.bookingCode ||
-                            insurancePawaResult?.shareCode ||
-                            "",
-                        )
-                      }
-                      className="cursor-pointer rounded border border-[#2B3139] px-1.5 py-0.5 text-[10px] text-[#EAECEF] hover:border-[#F0B90B]"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                ) : insurancePawaResult ? (
-                  <div className="mt-1.5 font-mono text-[10.5px] font-bold text-[#0ECB81]">
-                    Backup Slip Saved (@{insurancePawaResult.totalOdds})
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
 
             {slipHealth.hasMixedKickoffs || slipHealth.startedLegsCount > 0 ? (
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#F0B90B]/45 bg-[#F0B90B]/10 px-2.5 py-1.5 text-[11px] text-[#F0B90B]">
