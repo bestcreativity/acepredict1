@@ -73,7 +73,7 @@ const HISTORY_FILE = "virtual-history.json";
 const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
-const PAWA_BOOK_ALGO_VERSION = 10;
+const PAWA_BOOK_ALGO_VERSION = 20;
 const MAX_PAWA_BOOK100_ROUNDS = 160;
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
@@ -7702,20 +7702,22 @@ function stepPawaBookBackfill(): void {
     return;
   }
 
-  const task = st.activeMd.tasks.shift()!;
-  solvePawaBook100SingleTask(
-    store,
-    st.activeMd,
-    task,
-    st.bookCalibration,
-    st.rngBrain,
-    Date.now(),
-  );
+  for (let batch = 0; batch < 14 && st.activeMd && st.activeMd.tasks.length > 0; batch++) {
+    const task = st.activeMd.tasks.shift()!;
+    solvePawaBook100SingleTask(
+      store,
+      st.activeMd,
+      task,
+      st.bookCalibration,
+      st.rngBrain,
+      Date.now(),
+    );
+  }
 
-  if (st.activeMd.tasks.length === 0) {
+  if (st.activeMd && st.activeMd.tasks.length === 0) {
     st.activeMd = null;
     st.mdsDoneSinceSave += 1;
-    if (st.mdsDoneSinceSave >= 2 || st.queue.length === 0) {
+    if (st.mdsDoneSinceSave >= 4 || st.queue.length === 0) {
       savePawaBook100Store(store);
       if (deskCache?.payload) {
         deskCache.payload = {
@@ -7729,7 +7731,7 @@ function stepPawaBookBackfill(): void {
   }
 
   if (st.activeMd || st.queue.length > 0) {
-    pawaBackfillTimer = setTimeout(stepPawaBookBackfill, 120);
+    pawaBackfillTimer = setTimeout(stepPawaBookBackfill, 10);
     if (typeof pawaBackfillTimer.unref === "function") pawaBackfillTimer.unref();
   } else {
     pawaBackfillState = null;
@@ -7820,12 +7822,12 @@ function buildPawaBook100History(
     }
   }
 
-  const syncCount =
+  const syncCap = isServerlessRuntime() ? 1 : 3;
+  const syncSlice =
     missingQueue.length > 0 && (missingQueue[0].key === catalog[0]?.key || missingQueue[0].key === catalog[1]?.key)
-      ? 1
-      : 0;
-  const syncSlice = missingQueue.slice(0, syncCount);
-  const asyncRemainder = missingQueue.slice(syncCount);
+      ? missingQueue.slice(0, syncCap)
+      : missingQueue.slice(0, isServerlessRuntime() ? 0 : 2);
+  const asyncRemainder = missingQueue.slice(syncSlice.length);
 
   for (const md of syncSlice) {
     if (

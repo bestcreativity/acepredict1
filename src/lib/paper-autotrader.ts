@@ -646,6 +646,7 @@ export function tryPlacePaperTrade(
   const minOdds = state.config.targetOdds;
   const targetSolve = getBookTargetSolveOdds(state.config.targetOdds);
   const plan = buildBook100Plan(opts.upcomingMatches, {
+    provider: opts.provider,
     nowMs: nowMs + 10_000,
     targetOdds: targetSolve,
     minOdds,
@@ -654,6 +655,7 @@ export function tryPlacePaperTrade(
     rngBrain: opts.rngBrain,
     preferredStrategy: opts.preferredStrategy,
     learnedPenaltyMap: opts.learnedPenaltyMap,
+    skipWeakRounds: !opts.forceIgnoreEnabled && state.config.regimeProtection !== false,
   });
 
   if (!plan || plan.legs.length === 0 || plan.totalOdds < minOdds) {

@@ -213,9 +213,20 @@ export function evaluateRoundQuality(params: {
   winProbPct: number;
   targetOdds: number;
   marketKeys: string[];
+  leagueNames?: string[];
+  provider?: "pawa" | "bang";
   calibration?: BookCalibrationProfile;
 }): RoundQualityAssessment {
-  const { legsCount, totalOdds, winProbPct, targetOdds, marketKeys, calibration } = params;
+  const {
+    legsCount,
+    totalOdds,
+    winProbPct,
+    targetOdds,
+    marketKeys,
+    leagueNames,
+    provider,
+    calibration,
+  } = params;
   const reasons: string[] = [];
 
   const evPct = ((winProbPct / 100) * totalOdds - 1) * 100;
@@ -265,10 +276,31 @@ export function evaluateRoundQuality(params: {
   // Draw regime warning
   const dc12Count = mktCount.get("dc12") ?? 0;
   if (drawRisk === "high" && dc12Count >= 1) {
-    score -= 14;
+    score -= 16;
     reasons.push(`High draw wave (${drawPct.toFixed(0)}%) with DC 12`);
   } else if (drawRisk === "low") {
     score += 5;
+  }
+
+  // Empirical weak-league & weak-market guard on <= 12x slips
+  if (targetOdds <= 12) {
+    const u35Count = mktCount.get("under35") ?? 0;
+    if (provider === "pawa" && u35Count >= 1) {
+      score -= 8 * u35Count;
+      reasons.push("Contains negative-edge Under 3.5 on betPawa");
+    }
+    if (leagueNames && leagueNames.length > 0) {
+      let weakLgHits = 0;
+      for (const lg of leagueNames) {
+        const lower = lg.toLowerCase();
+        if (provider === "pawa" && lower.includes("german")) weakLgHits += 1;
+        else if (provider === "bang" && lower.includes("champions")) weakLgHits += 1;
+      }
+      if (weakLgHits > 0) {
+        score -= weakLgHits * 7;
+        reasons.push(`Includes bleeder league (${weakLgHits}x)`);
+      }
+    }
   }
 
   // Anchor probability floor for small targets

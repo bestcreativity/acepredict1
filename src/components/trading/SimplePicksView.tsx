@@ -8,12 +8,14 @@ import {
 } from "@/lib/bang-api";
 import {
   buildBook100Plan,
+  buildInsuranceSplitPlan,
   buildSaferStepDownPlan,
   formatBookTargetLabel,
   getBookTargetSolveOdds,
   type Book100Mode,
   type BookCalibrationProfile,
   type BookOddsTarget,
+  type InsuranceSplitPlan,
   BOOK_ODDS_TARGETS,
 } from "@/lib/bang-book100";
 import type { RoundQualityAssessment } from "@/lib/book-engine-audit";
@@ -974,6 +976,10 @@ export function SimplePicksView({
   const providerLabel = isPawaBooking ? "betPawa" : "Bangbet";
   const [lastRoundQuality, setLastRoundQuality] = useState<RoundQualityAssessment | null>(null);
   const [stepDownNote, setStepDownNote] = useState<string | null>(null);
+  const [insuranceSplit, setInsuranceSplit] = useState<InsuranceSplitPlan | null>(null);
+  const [insuranceBusy, setInsuranceBusy] = useState(false);
+  const [insurancePawaResult, setInsurancePawaResult] = useState<VirtualBookingResponse | null>(null);
+  const [insuranceBangResult, setInsuranceBangResult] = useState<BangBookResponse | null>(null);
   const [skipWeakRounds, setSkipWeakRounds] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem("ace_skip_weak_rounds");
@@ -1211,6 +1217,9 @@ export function SimplePicksView({
     setPawaSlipResult(null);
     setLastRoundQuality(null);
     setStepDownNote(null);
+    setInsuranceSplit(null);
+    setInsurancePawaResult(null);
+    setInsuranceBangResult(null);
   };
 
   const handleSaferStepDown = () => {
@@ -1224,9 +1233,43 @@ export function SimplePicksView({
     setSelectedLegs(nextMap);
     setLastRoundQuality(result.roundQuality);
     setStepDownNote(result.summary);
+    setInsuranceSplit(null);
+    setInsurancePawaResult(null);
+    setInsuranceBangResult(null);
     setBookingResult(null);
     setPawaSlipResult(null);
     setBookingError(null);
+  };
+
+  const handleInsuranceSplit = () => {
+    if (selectedLegsList.length < 2) return;
+    const split = buildInsuranceSplitPlan(selectedLegsList, upcomingMatches, bookCalibration);
+    if (!split) return;
+    setInsuranceSplit(split);
+    setInsurancePawaResult(null);
+    setInsuranceBangResult(null);
+  };
+
+  const handleBookInsuranceBackup = async () => {
+    if (!insuranceSplit || insuranceSplit.backupLegs.length === 0 || insuranceBusy) return;
+    setInsuranceBusy(true);
+    setBookingError(null);
+    try {
+      if (isPawaBooking) {
+        const res = await bookPawaLegs(
+          insuranceSplit.backupLegs,
+          `Pawa Lab Insurance Backup (${insuranceSplit.backupOdds.toFixed(2)}x)`,
+        );
+        setInsurancePawaResult(res);
+      } else {
+        const res = await bookBangLabClient(insuranceSplit.backupLegs);
+        setInsuranceBangResult(res);
+      }
+    } catch (err) {
+      setBookingError(err instanceof Error ? err.message : "Backup slip booking failed.");
+    } finally {
+      setInsuranceBusy(false);
+    }
   };
 
   const handleCopyBookingCode = async (code: string) => {
@@ -1450,6 +1493,9 @@ export function SimplePicksView({
         }
         setLastRoundQuality(plan.roundQuality ?? null);
         setStepDownNote(null);
+        setInsuranceSplit(null);
+        setInsurancePawaResult(null);
+        setInsuranceBangResult(null);
 
         const nextLegs: Record<string, BangBookSelectionInput> = {};
         for (const leg of plan.legs) {
@@ -2641,6 +2687,17 @@ export function SimplePicksView({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {selectedLegsList.length >= 2 && selectedCombinedOdds >= 6.5 ? (
+                  <button
+                    type="button"
+                    onClick={handleInsuranceSplit}
+                    title="Generate a hedged 4x–6x companion backup slip from this 10x+ ticket to cover 1-leg misses"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[#F0B90B]/50 bg-[#F0B90B]/10 px-2.5 font-mono text-[11px] font-bold text-[#F0B90B] transition-colors hover:bg-[#F0B90B]/20"
+                  >
+                    <Copy className="size-3" />
+                    <span>Split Backup</span>
+                  </button>
+                ) : null}
                 {selectedLegsList.length > 0 ? (
                   <button
                     type="button"
@@ -2695,6 +2752,77 @@ export function SimplePicksView({
                 >
                   Dismiss
                 </button>
+              </div>
+            ) : null}
+
+            {insuranceSplit ? (
+              <div className="mt-2 rounded-lg border border-[#F0B90B]/40 bg-[#161A1E] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-bold text-[#F0B90B]">
+                      <span>Insurance Backup ({insuranceSplit.backupLegs.length} legs)</span>
+                      <span className="text-[#0ECB81]">@{insuranceSplit.backupOdds.toFixed(2)}</span>
+                      <span className="text-[10px] text-[#848E9C]">
+                        Grade {insuranceSplit.roundQuality.grade} · {insuranceSplit.roundQuality.score}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-[#848E9C]">{insuranceSplit.summary}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleBookInsuranceBackup()}
+                      disabled={insuranceBusy}
+                      className="cursor-pointer rounded border border-[#0ECB81]/60 bg-[#0ECB81]/15 px-2.5 py-1 font-mono text-[10.5px] font-bold text-[#0ECB81] hover:bg-[#0ECB81]/25 disabled:opacity-50"
+                    >
+                      {insuranceBusy ? "Booking..." : "Book Backup"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInsuranceSplit(null)}
+                      className="cursor-pointer text-[10px] text-[#848E9C] hover:text-[#EAECEF]"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {insuranceSplit.backupLegs.map((bl) => (
+                    <span
+                      key={bl.matchId}
+                      className="inline-flex items-center gap-1 rounded border border-[#2B3139] bg-[#0B0E11] px-2 py-0.5 font-mono text-[10px] text-[#EAECEF]"
+                    >
+                      <span className="max-w-[120px] truncate font-sans">{bl.fixture || bl.matchId}</span>
+                      <span className="text-[#0ECB81]">{bl.label}</span>
+                      <span className="text-[#F0B90B]">@{bl.odds?.toFixed(2)}</span>
+                    </span>
+                  ))}
+                </div>
+                {insuranceBangResult?.bookingCode || insurancePawaResult?.shareCode ? (
+                  <div className="mt-1.5 flex items-center gap-2 font-mono text-[10.5px] font-bold text-[#0ECB81]">
+                    <span>
+                      Backup Code:{" "}
+                      {insuranceBangResult?.bookingCode || insurancePawaResult?.shareCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyBookingCode(
+                          insuranceBangResult?.bookingCode ||
+                            insurancePawaResult?.shareCode ||
+                            "",
+                        )
+                      }
+                      className="cursor-pointer rounded border border-[#2B3139] px-1.5 py-0.5 text-[10px] text-[#EAECEF] hover:border-[#F0B90B]"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                ) : insurancePawaResult ? (
+                  <div className="mt-1.5 font-mono text-[10.5px] font-bold text-[#0ECB81]">
+                    Backup Slip Saved (@{insurancePawaResult.totalOdds})
+                  </div>
+                ) : null}
               </div>
             ) : null}
 

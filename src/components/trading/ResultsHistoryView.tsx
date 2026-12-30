@@ -2215,7 +2215,7 @@ export function ResultsHistoryView({
             <div className="flex flex-wrap items-center gap-2">
               <Activity className="size-3.5 text-[#38BDF8]" />
               <span className="text-xs font-bold text-[#EAECEF]">
-                Engine Audit · v10 ({auditProvider === "bang" ? "Bangbet" : "betPawa"})
+                Engine Audit · v11 ({auditProvider === "bang" ? "Bangbet" : "betPawa"})
               </span>
               {auditData ? (
                 <span

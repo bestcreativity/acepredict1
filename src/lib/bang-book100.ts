@@ -896,12 +896,22 @@ function extractWaveMatchCandidates(
 
     const isEmpiricallyBadTrap =
       TRAP_MARKET_KEYS.has(marketKey) || marketRes <= -0.068 || spotTrap;
+    const isHardVetoExtraMarket =
+      marketId === "30" ||
+      marketId === "37" ||
+      marketId === "20" ||
+      marketId === "63" ||
+      marketId === "66" ||
+      marketId === "23" ||
+      marketId === "24" ||
+      marketId === "19" ||
+      (marketId === "18" && outcomeId === "13");
 
-    // In Low Odds mode, veto true poison markets & fragile high-variance combos unless fallback pool is needed
+    // Veto true bleeder extra markets in both Low & Big modes (and Exact Goals in Low) unless fallback pool is needed
     if (
-      mode === "low" &&
       !allowTrapFallback &&
-      (isEmpiricallyBadTrap || marketId === "21" || marketId === "37" || marketId === "20")
+      (isHardVetoExtraMarket ||
+        (mode === "low" && (isEmpiricallyBadTrap || marketId === "21")))
     ) {
       return;
     }
@@ -919,22 +929,32 @@ function extractWaveMatchCandidates(
     const anchoredProb = baseProb * 0.78 + estFairImp * 0.22;
     const effectiveLeagueRes = lmStat && lmStat.n >= 12 ? 0 : leagueRes * 0.35;
     let providerLeaguePrior = 0;
-    if (ctx?.provider === "pawa" && !(lmStat && lmStat.n >= 12)) {
+    if (!(lmStat && lmStat.n >= 12)) {
       const lgLower = (m.leagueName || "").toLowerCase();
-      if (
-        lgLower.includes("spanish") ||
-        lgLower.includes("spain") ||
-        lgLower.includes("dutch") ||
-        lgLower.includes("netherland") ||
-        lgLower.includes("portugu")
-      ) {
-        providerLeaguePrior = 0.012;
-      } else if (
-        lgLower.includes("german") ||
-        lgLower.includes("english") ||
-        lgLower.includes("england")
-      ) {
-        providerLeaguePrior = -0.012;
+      if (ctx?.provider === "pawa") {
+        if (lgLower.includes("spanish") || lgLower.includes("spain")) {
+          providerLeaguePrior = 0.028;
+        } else if (lgLower.includes("portugu")) {
+          providerLeaguePrior = 0.02;
+        } else if (lgLower.includes("french") || lgLower.includes("france")) {
+          providerLeaguePrior = 0.008;
+        } else if (lgLower.includes("italian") || lgLower.includes("italy")) {
+          providerLeaguePrior = -0.01;
+        } else if (lgLower.includes("german")) {
+          providerLeaguePrior = -0.08;
+        } else if (lgLower.includes("dutch") || lgLower.includes("netherland")) {
+          providerLeaguePrior = -0.032;
+        }
+      } else if (ctx?.provider === "bang") {
+        if (lgLower.includes("english")) {
+          providerLeaguePrior = 0.014;
+        } else if (lgLower.includes("asian")) {
+          providerLeaguePrior = 0.01;
+        } else if (lgLower.includes("champions")) {
+          providerLeaguePrior = -0.028;
+        } else if (lgLower.includes("nations") || lgLower.includes("euro")) {
+          providerLeaguePrior = -0.012;
+        }
       }
     }
     const calShift = clamp(
@@ -957,19 +977,40 @@ function extractWaveMatchCandidates(
         : Math.max(0, odds - 6.5) * 0.025;
     const legVigCost = mode === "low" ? -0.038 : -0.028;
 
-    // v10 real-data killer shields (per site, grounded in saved 10x/Low/Big audits)
-    let v10Adj = 0;
+    // v11 real-data killer shields & swap preferences (grounded in Pawa + Bang live audits)
+    let v11Adj = 0;
     const recentDrawPct = cal?.recentWindow?.drawPct ?? 0;
+    const drawPrice = m.odds1X2?.draw ?? 0;
+    const over15Price = m.totals?.find((t) => t.line === "1.5")?.over ?? 99;
+
+    // Cross-site DC 12 -> Over 1.5 & Home (1) draw-regime guards
+    if (marketKey === "dc12" && !isAsian && over15Price <= 1.32 && drawPrice >= 3.25) {
+      v11Adj -= 0.015;
+    } else if (marketKey === "over15" && odds >= 1.15 && odds <= 1.4) {
+      v11Adj += ctx?.provider === "pawa" ? 0.034 : 0.022;
+    }
+    if (
+      marketKey === "home" &&
+      odds >= 1.55 &&
+      odds <= 2.35 &&
+      (recentDrawPct >= 29 || (drawPrice > 1.02 && drawPrice <= 3.15))
+    ) {
+      v11Adj -= 0.028;
+    }
+
     if (ctx?.provider === "bang") {
-      if (marketId === "20") v10Adj -= 0.14; // Away O/U bled -32% edge on Bangbet 10x Big
-      if (mode === "big" && marketKey === "away" && odds >= 2.3) v10Adj -= 0.06; // Away (2) bled -12.4% on 10x Big
-      if (mode === "big" && marketId === "21") v10Adj -= 0.045; // Exact Goals · Goals 1 caused 10 1-leg kills on 10x Big
+      if (marketId === "20") v11Adj -= 0.14;
+      if (mode === "big" && marketKey === "away" && odds >= 2.3) v11Adj -= 0.06;
+      if (mode === "big" && marketId === "21") v11Adj -= 0.065;
     } else if (ctx?.provider === "pawa") {
-      if (marketKey === "bttsNo") v10Adj -= 0.045; // NG bled -5.9% & #1 killer on betPawa 10x Low
-      if (marketKey === "under25") v10Adj -= 0.055; // Under 2.5 bled -14.4% on betPawa 10x Big
-      if (marketKey === "home" && odds >= 1.85 && odds <= 2.5 && recentDrawPct >= 26) {
-        v10Adj -= 0.025; // Extra draw shield on mid-band Home (1)
+      if (marketKey === "bttsYes" && odds >= 1.45) v11Adj -= 0.025;
+      if (marketKey === "bttsNo") {
+        v11Adj += odds >= 1.68 && odds <= 2.15 ? 0.015 : -0.025;
       }
+      if (marketKey === "under25") v11Adj -= 0.045;
+      if (marketKey === "under35") v11Adj -= 0.022;
+      if (marketKey === "over35") v11Adj -= 0.085; // Over 3.5 bled -28.4% on Pawa
+      if (marketKey === "away" && odds >= 1.65) v11Adj -= 0.025;
     }
 
     const obj =
@@ -981,7 +1022,7 @@ function extractWaveMatchCandidates(
       rngSig.objAdj +
       steamObjAdj +
       trapPenalty +
-      v10Adj +
+      v11Adj +
       legVigCost -
       longshotDampen;
 
@@ -1036,7 +1077,7 @@ function extractWaveMatchCandidates(
       hBonus = 0.052;
       hProbAdj = 0.025;
     } else if (h >= 2.0 && h <= 2.45) {
-      // Verified winner across BOTH sites: Bangbet +2.9% edge, betPawa +4.1% edge
+      // Verified winner across BOTH sites (+2.9% Bang, +4.1% Pawa)
       hBonus = d >= 3.3 ? 0.095 : 0.075;
       hProbAdj = d >= 3.3 ? 0.04 : 0.03;
     } else if (isHomeMidTrap) {
@@ -1154,10 +1195,10 @@ function extractWaveMatchCandidates(
   }
 
   if (m.btts) {
-    // BTTS_Y < 1.60 (-1.1%) is fair; 1.60-2.04 (-6.0% to -7.1%) is poison; BTTS_N 1.65-2.10 hits 59-64% on Book 5/10!
+    // BTTS_Y < 1.60 (-1.1%) is fair; 1.60-2.08 (-6.0% to -7.1%) is poison; BTTS_N 1.68-2.15 hits 59-67%
     const bttsYesTrap = m.btts.yes >= 1.6 && m.btts.yes <= 2.08;
-    const bttsNoSweet = m.btts.no >= 1.68 && m.btts.no <= 2.1;
-    const bttsNoTrap = m.btts.no < 1.65 || m.btts.no > 2.12;
+    const bttsNoSweet = m.btts.no >= 1.68 && m.btts.no <= 2.15;
+    const bttsNoTrap = m.btts.no < 1.65 || m.btts.no > 2.15;
     push(
       "29",
       "74",
@@ -1209,8 +1250,8 @@ function extractWaveMatchCandidates(
         o15ProbAdj = -0.045;
       } else {
         // 1.16-1.25 non-Bundesliga
-        o15Bonus = isChamps || isLgMode ? 0.005 : -0.028;
-        o15ProbAdj = isChamps || isLgMode ? 0 : -0.016;
+        o15Bonus = ctx?.provider === "pawa" ? 0.006 : isChamps || isLgMode ? 0.005 : -0.028;
+        o15ProbAdj = ctx?.provider === "pawa" ? 0.002 : isChamps || isLgMode ? 0 : -0.016;
         o15Micro = true;
       }
       const u15Gold = t.under >= 4.5;
@@ -1248,9 +1289,9 @@ function extractWaveMatchCandidates(
       );
       push("18", "13", "total=2.5&", "Under 2.5", t.under, pm.pUnder25, "under25", -0.11, undefined, -0.05, true);
     } else if (t.line === "3.5") {
-      // O3.5 [2.00-2.45] is near-even on Bangbet (-0.4%) and -7.4% on betPawa; temper bonus to avoid over-picking
-      const o35Gold = t.over >= 2.0 && t.over <= 2.45;
-      const o35Trap = t.over < 1.95 || t.over >= 2.55;
+      // O3.5 [2.00-2.45] is near-even on Bangbet (-0.4%) and -28% on betPawa; disable Pawa o35Gold boost
+      const o35Gold = ctx?.provider !== "pawa" && t.over >= 2.0 && t.over <= 2.45;
+      const o35Trap = ctx?.provider === "pawa" || t.over < 1.95 || t.over >= 2.55;
       push(
         "18",
         "12",
@@ -1264,8 +1305,8 @@ function extractWaveMatchCandidates(
         o35Gold ? 0.009 : o35Trap ? -0.055 : -0.016,
         o35Trap,
       );
-      // U3.5 [1.18-1.35] hit 80-85% across Book 1.5/2/5! Only block U3.5 >= 1.48 (-10.5% when high)
-      const u35Sweet = t.under >= 1.18 && t.under <= 1.35;
+      // U3.5 [1.18-1.35] hit 80-85% on Bangbet, but bleeds -5.6% on betPawa; disable micro anchor on Pawa
+      const u35Sweet = ctx?.provider !== "pawa" && t.under >= 1.18 && t.under <= 1.35;
       const u35Trap = t.under >= 1.48;
       push(
         "18",
@@ -1503,12 +1544,17 @@ function scoreCandidateForStrategy(
   strategy: BookStrategyId,
   targetOdds: number,
   mode: Book100Mode,
+  drawPctRecent = 0,
 ): number {
   const hitProbWeight = targetOdds <= 2.2 ? 1.25 : 1.0;
   const logP = Math.log(c.prob) * hitProbWeight;
   if (strategy === "sniper") {
-    // Minimal legs: for <= 1.65 prefer 2-leg micro pairs; for Book 2 accept +EV single; for >=4.5 build 2-6 legs
-    const singleOk = targetOdds <= 1.65 ? c.prob >= 0.68 : targetOdds <= 2.3 ? c.edge > 0 || c.prob >= 0.49 : false;
+    // Minimal legs: for <= 1.65 prefer 2-leg micro pairs; for Book 2 accept +EV single unless extreme draw wave
+    const highDrawHomeSingle =
+      drawPctRecent >= 32 && (c.marketKey === "home" || c.marketKey === "away");
+    const singleOk =
+      !highDrawHomeSingle &&
+      (targetOdds <= 1.65 ? c.prob >= 0.68 : targetOdds <= 2.3 ? c.edge > 0 || c.prob >= 0.49 : false);
     return (
       c.obj +
       (targetOdds <= 2.2 ? Math.log(c.prob) * 0.25 : 0) +
@@ -1630,8 +1676,8 @@ function solveWaveWithTier(
     const pre = cands.map((c) => {
       const modeCandidateBonus =
         mode === "big"
-          ? targetOdds <= 2.0 && c.odds >= 1.5 && c.odds <= 2.25
-            ? 0.2
+          ? targetOdds <= 2.3 && c.odds >= 1.48 && c.odds <= 2.25
+            ? 0.18
             : c.odds >= 2.0 && c.odds <= 6.5
               ? 0.22
               : c.odds > 6.5 && c.odds <= 8.5
@@ -1649,21 +1695,46 @@ function solveWaveWithTier(
         : 0;
       const recentDrawPct = ctx?.calibration?.recentWindow?.drawPct ?? 0;
       const drawRegimeShield =
-        recentDrawPct >= 30
+        recentDrawPct >= 32
           ? c.marketKey === "dc12"
-            ? -0.025
+            ? -0.075
             : c.marketKey === "home" || c.marketKey === "away"
-              ? -0.015
-              : 0
-          : 0;
+              ? -0.055
+              : c.marketKey === "over15" || c.marketKey === "dc1X" || c.marketKey === "dcX2"
+                ? 0.022
+                : 0
+          : recentDrawPct >= 28
+            ? c.marketKey === "dc12"
+              ? -0.05
+              : c.marketKey === "home" || c.marketKey === "away"
+                ? -0.036
+                : c.marketKey === "over15" || c.marketKey === "dc1X" || c.marketKey === "dcX2"
+                  ? 0.014
+                  : 0
+            : 0;
+      const lgLow = leagueName.toLowerCase();
+      let leagueRegimeAdj = 0;
+      if (targetOdds <= 14) {
+        if (ctx?.provider === "pawa") {
+          if (lgLow.includes("german")) leagueRegimeAdj = -0.045;
+          else if (lgLow.includes("dutch") || lgLow.includes("netherland")) leagueRegimeAdj = -0.024;
+          else if (lgLow.includes("spanish")) leagueRegimeAdj = 0.022;
+          else if (lgLow.includes("portugu")) leagueRegimeAdj = 0.016;
+        } else if (ctx?.provider === "bang") {
+          if (lgLow.includes("champions")) leagueRegimeAdj = -0.072;
+          else if (lgLow.includes("nations") || lgLow.includes("euro")) leagueRegimeAdj = -0.024;
+          else if (lgLow.includes("english") || lgLow.includes("asian")) leagueRegimeAdj = 0.022;
+        }
+      }
       return {
         c,
         logC: Math.log(c.odds),
         baseDeltaObj:
-          scoreCandidateForStrategy(c, strategy, targetOdds, mode) +
+          scoreCandidateForStrategy(c, strategy, targetOdds, mode, recentDrawPct) +
           modeCandidateBonus +
           learnedPenalty +
-          drawRegimeShield,
+          drawRegimeShield +
+          leagueRegimeAdj,
         mktCap: checkMarketCap ? getMaxPerMarketForTarget(c.marketKey, targetOdds) : 999,
       };
     });
@@ -1790,7 +1861,8 @@ function scorePortfolioPlan(
 
   if (mode === "big") {
     const bigLegsCount = legs.filter((l) => (l.odds ?? 1) >= 2.0).length;
-    return Math.log(trueProb) + calLift + twinLift + bigLegsCount * 0.06 - legVigDrag - overshootCost;
+    const bigBoost = targetOdds > 2.3 ? bigLegsCount * 0.06 : 0;
+    return Math.log(trueProb) + calLift + twinLift + bigBoost - legVigDrag - overshootCost;
   }
 
   return Math.log(trueProb) + calLift + twinLift - legVigDrag - overshootCost + lowStructPenalty;
@@ -1897,6 +1969,8 @@ function solveSingleWave(
           winProbPct,
           targetOdds,
           marketKeys,
+          leagueNames: res.legs.map((l) => l.leagueName || ""),
+          provider: ctx?.provider,
           calibration: ctx?.calibration,
         });
         const plan: Book100WavePlan = {
@@ -2143,6 +2217,7 @@ export function buildSaferStepDownPlan(
     winProbPct: estWinProbPct,
     targetOdds: Math.max(1.5, totalOdds),
     marketKeys,
+    leagueNames: nextLegs.map((l) => l.leagueName || ""),
     calibration,
   });
 
@@ -2152,6 +2227,48 @@ export function buildSaferStepDownPlan(
     summary,
     changedMatchId: target.matchId,
     roundQuality,
+  };
+}
+
+export interface InsuranceSplitPlan {
+  backupLegs: BangBookSelectionInput[];
+  backupOdds: number;
+  summary: string;
+  roundQuality: RoundQualityAssessment;
+}
+
+/**
+ * Generates a hedged 4x-6x backup slip from a high-odds slip (e.g. 10x Big) by upgrading or
+ * dropping up to 2 highest-risk legs so a 1-leg miss still finishes in profit.
+ */
+export function buildInsuranceSplitPlan(
+  legs: BangBookSelectionInput[],
+  upcomingMatches: VirtualUpcomingMatch[],
+  calibration?: BookCalibrationProfile,
+): InsuranceSplitPlan | null {
+  if (!legs || legs.length < 2) return null;
+  let curLegs = [...legs];
+  const notes: string[] = [];
+  let lastQuality: RoundQualityAssessment | null = null;
+
+  for (let step = 0; step < 2; step += 1) {
+    const curOdds = curLegs.reduce((acc, l) => acc * (l.odds ?? 1), 1);
+    if (step >= 1 && curOdds <= 6.2) break;
+    const next = buildSaferStepDownPlan(curLegs, upcomingMatches, calibration);
+    if (!next || next.legs.length === 0) break;
+    curLegs = next.legs;
+    lastQuality = next.roundQuality;
+    notes.push(next.summary.replace(/\s*\([^)]*\)\s*$/, ""));
+    if (next.totalOdds <= 6.2) break;
+  }
+
+  if (notes.length === 0 || !lastQuality) return null;
+  const backupOdds = Math.round(curLegs.reduce((acc, l) => acc * (l.odds ?? 1), 1) * 100) / 100;
+  return {
+    backupLegs: curLegs,
+    backupOdds,
+    summary: notes.join(" + "),
+    roundQuality: lastQuality,
   };
 }
 
