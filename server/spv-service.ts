@@ -1224,7 +1224,9 @@ export async function scanSpvVirtualDesk(forceRefresh = false): Promise<SpvDeskR
       const aA = ratings.teamAway.get(ak) ?? aR;
       const lb = ratings.leagueBase.get(leagueId);
       const minTeamN = Math.min(hR?.n ?? 0, aR?.n ?? 0);
-      const histBlend = minTeamN > 0 ? Math.min(0.65, minTeamN / (minTeamN + 25)) : 0;
+      // Walk-forward backtest (2026-12-31): team-form blend above ~0.3 hurt
+      // accuracy — bookmaker odds already contain team strength.
+      const histBlend = minTeamN > 0 ? Math.min(0.3, minTeamN / (minTeamN + 25)) : 0;
 
       let lamH = mktLam.lamH;
       let lamA = mktLam.lamA;

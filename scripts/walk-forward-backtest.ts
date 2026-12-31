@@ -43,9 +43,37 @@ interface SlipResult {
   legs: number;
 }
 
+// Optional team-form blend (TEAM_BLEND env, 0..0.8): ratings from past
+// settled matches only, updated after each wave.
+const TEAM_BLEND = Number(process.env.TEAM_BLEND ?? 0);
+const teamStats = new Map<string, { gf: number; ga: number; n: number }>();
+let leagueGoals = { gf: 0, n: 0 };
+function teamLambda(league: string, home: string, away: string) {
+  const base = leagueGoals.n > 0 ? leagueGoals.gf / leagueGoals.n / 2 : 1.35;
+  const h = teamStats.get(`${league}|${home}`);
+  const a = teamStats.get(`${league}|${away}`);
+  if (!h || !a || h.n < 4 || a.n < 4) return null;
+  const shrink = (v: number, n: number) => (v * n + base * 8) / (n + 8);
+  const hAtk = shrink(h.gf / h.n, h.n) / base;
+  const aDef = shrink(a.ga / a.n, a.n) / base;
+  const aAtk = shrink(a.gf / a.n, a.n) / base;
+  const hDef = shrink(h.ga / h.n, h.n) / base;
+  return { lamH: base * 1.12 * hAtk * aDef, lamA: base * 0.92 * aAtk * hDef };
+}
+function recordTeamResult(league: string, home: string, away: string, ftH: number, ftA: number) {
+  for (const [team, gf, ga] of [[home, ftH, ftA], [away, ftA, ftH]] as const) {
+    const k = `${league}|${team}`;
+    const cur = teamStats.get(k) ?? { gf: 0, ga: 0, n: 0 };
+    cur.gf += gf; cur.ga += ga; cur.n += 1;
+    teamStats.set(k, cur);
+  }
+  leagueGoals.gf += ftH + ftA; leagueGoals.n += 1;
+}
+
 function poissonFromOdds(
   odds1X2: { home: number; draw: number; away: number } | null,
   o25: { over: number; under: number } | null,
+  teams?: { league: string; home: string; away: string },
 ) {
   if (!odds1X2) return undefined;
   const inv = {
@@ -63,7 +91,15 @@ function poissonFromOdds(
     ? ((1 / o25.over) / (1 / o25.over + 1 / o25.under)) * 100
     : null;
   const lam = solveMarketLambdas(probs, o25Pct);
-  return buildPoissonFromLambdas(lam.lamH, lam.lamA, 0.44, 0, 0);
+  let { lamH, lamA } = lam;
+  if (TEAM_BLEND > 0 && teams) {
+    const t = teamLambda(teams.league, teams.home, teams.away);
+    if (t) {
+      lamH = lamH * (1 - TEAM_BLEND) + t.lamH * TEAM_BLEND;
+      lamA = lamA * (1 - TEAM_BLEND) + t.lamA * TEAM_BLEND;
+    }
+  }
+  return buildPoissonFromLambdas(lamH, lamA, 0.44, 0, 0);
 }
 
 const TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10];
@@ -148,7 +184,7 @@ function runWave(
           awayTeam: m.awayTeam,
           estimateStartTime: m.estimateStartTime,
           capturedAtIso: m.capturedAtIso,
-          poissonModel: poissonFromOdds(m.preOdds1X2, m.preOddsOu25),
+          poissonModel: poissonFromOdds(m.preOdds1X2, m.preOddsOu25, { league: m.leagueName, home: m.homeTeam, away: m.awayTeam }),
           preOdds1X2: m.preOdds1X2,
           preOddsDc: m.preOddsDc,
           preOddsO15: m.preOddsO15,
@@ -168,6 +204,7 @@ function runWave(
       );
     }
     for (const m of matches) {
+      recordTeamResult(m.leagueName, m.homeTeam, m.awayTeam, m.ftHome, m.ftAway);
       calibrationMatches.push({
         leagueName: m.leagueName,
         ftHome: m.ftHome,
@@ -214,7 +251,7 @@ function runWave(
           awayTeam: awayTeam || "Away",
           estimateStartTime: Date.parse(startIso) || 0,
           capturedAtIso: startIso,
-          poissonModel: poissonFromOdds(s.odds1X2, s.o25),
+          poissonModel: poissonFromOdds(s.odds1X2, s.o25, { league: s.leagueName, home: homeTeam || "Home", away: awayTeam || "Away" }),
           preOdds1X2: s.odds1X2,
           preOddsDc: s.dc,
           preOddsO15: s.o15,
@@ -227,6 +264,8 @@ function runWave(
       runWave("pawa", startIso, matches[0].roundName || "", startIso, inputs, settledById, calibrationMatches);
     }
     for (const s of matches) {
+      const [rh, ra] = String(s.fixture || " vs ").split(" vs ");
+      recordTeamResult(s.leagueName, rh || "Home", ra || "Away", s.settled.ftHome, s.settled.ftAway);
       calibrationMatches.push({
         leagueName: s.leagueName,
         ftHome: s.settled.ftHome,
