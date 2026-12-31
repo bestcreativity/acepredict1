@@ -62,6 +62,12 @@ export interface SpvSettledMatch {
   preOddsO35?: { over: number; under: number } | null;
   preOddsBtts?: { yes: number; no: number } | null;
   preOddsHtFt?: Partial<Record<HtFtCode, number>> | null;
+  // Closing odds (last seen before kickoff) vs opening preOdds above:
+  // odds-movement training data, captured in background (2026-12-31).
+  closeOdds1X2?: { home: number; draw: number; away: number } | null;
+  closeOddsOu25?: { over: number; under: number } | null;
+  closeOddsO35?: { over: number; under: number } | null;
+  closeOddsBtts?: { yes: number; no: number } | null;
   fullOddsBest100?: FullOddsTwinPick | null;
   tttPicks?: Partial<Record<TttMethodId, FullOddsTwinPick>> | null;
   finalConfirmed: boolean;

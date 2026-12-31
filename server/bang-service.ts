@@ -189,6 +189,10 @@ interface PendingSnapshot {
   preOddsO35: { over: number; under: number } | null;
   preOddsBtts: { yes: number; no: number } | null;
   preOddsHtFt: Partial<Record<HtFtCode, number>> | null;
+  closeOdds1X2?: { home: number; draw: number; away: number } | null;
+  closeOddsOu25?: { over: number; under: number } | null;
+  closeOddsO35?: { over: number; under: number } | null;
+  closeOddsBtts?: { yes: number; no: number } | null;
   capturedAtMs: number;
 }
 
@@ -1780,6 +1784,10 @@ async function pollPendingResults(nowMs: number): Promise<void> {
               preOddsO35: snap.preOddsO35,
               preOddsBtts: snap.preOddsBtts,
               preOddsHtFt: snap.preOddsHtFt,
+              closeOdds1X2: snap.closeOdds1X2 ?? null,
+              closeOddsOu25: snap.closeOddsOu25 ?? null,
+              closeOddsO35: snap.closeOddsO35 ?? null,
+              closeOddsBtts: snap.closeOddsBtts ?? null,
               finalConfirmed: Boolean(htPair),
             });
             existing.add(snap.eventId);
@@ -1987,7 +1995,12 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
       if (!prevPending.preOddsO35 && tot35) { prevPending.preOddsO35 = { over: tot35.over, under: tot35.under }; updated = true; }
       if (!prevPending.preOddsBtts && parsed.btts) { prevPending.preOddsBtts = { yes: parsed.btts.yes, no: parsed.btts.no }; updated = true; }
       if (!prevPending.preOddsHtFt && nextPendingHtFt) { prevPending.preOddsHtFt = nextPendingHtFt; updated = true; }
-      if (updated) pendingAdded += 1;
+      // Closing odds: always refresh last-seen prices for movement training.
+      if (parsed.odds1X2) prevPending.closeOdds1X2 = parsed.odds1X2;
+      if (tot25) prevPending.closeOddsOu25 = { over: tot25.over, under: tot25.under };
+      if (tot35) prevPending.closeOddsO35 = { over: tot35.over, under: tot35.under };
+      if (parsed.btts) prevPending.closeOddsBtts = { yes: parsed.btts.yes, no: parsed.btts.no };
+      pendingAdded += 1;
     }
 
     const lb = ratings.leagueBase.get(leagueId);
