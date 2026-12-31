@@ -1494,12 +1494,11 @@ export function SimplePicksView({
           preferredRoundId: activeRoundId,
           excludedRoundIds,
           minOdds: 10,
-          maxLegs: 3,
           calibration: bookCalibration,
           rngBrain,
         });
 
-        if (!plan || plan.legs.length === 0 || plan.legs.length > 3 || plan.totalOdds < 10) {
+        if (!plan || plan.legs.length === 0 || plan.totalOdds < 10) {
           lastError =
             lastError ??
             "No simultaneous kickoff wave currently has a 2–3 leg Over 3.5 slip at 10+ odds. Wait for the next round.";
@@ -2119,7 +2118,7 @@ export function SimplePicksView({
                         setExtraDrawerOpen(false);
                       }}
                       aria-expanded={bookOddsCollapseOpen}
-                      title="Open Book multipliers (1.50–100) and Low/Big Odd switcher"
+                      title="Open Book multipliers (2–100) and Low/Big Odd switcher"
                       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
                         bookOddsCollapseOpen
                           ? "bg-[#0ECB81] text-[#0B0E11]"
@@ -2257,11 +2256,13 @@ export function SimplePicksView({
                                 </span>
                               </div>
                               <span className="mt-1 text-[10px] text-[#848E9C]">
-                                {tgt === 1.5
-                                  ? book100Mode === "big" ? "1 big safe leg" : "Ultra-safe 1.50+"
-                                  : tgt === 2
-                                    ? book100Mode === "big" ? "1–2 big legs" : "Safe 2+ slip"
-                                    : tgt === 5
+                                {tgt === 2
+                                  ? book100Mode === "big" ? "1–2 big legs" : "Safe 2+ slip"
+                                  : tgt === 3
+                                    ? book100Mode === "big" ? "2 big legs" : "Safe 3+ slip"
+                                    : tgt === 4
+                                      ? book100Mode === "big" ? "2 big legs" : "Safe 4+ slip"
+                                      : tgt === 5
                                       ? book100Mode === "big" ? "2–3 big legs" : "Safe 5+ slip"
                                       : tgt === 10
                                         ? book100Mode === "big" ? "3–4 big legs" : "Safe 10+ slip"
@@ -2300,7 +2301,7 @@ export function SimplePicksView({
                                 </span>
                               </div>
                               <span className="mt-1 text-[10px] text-[#848E9C]">
-                                Max 3 legs · O3.5
+                                Best legs · O3.5
                               </span>
                             </button>
                           );

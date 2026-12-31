@@ -178,20 +178,22 @@ export function buildBook100Scoreboard(
   rounds: Book100RoundHistoryItem[],
   opts?: { currentAlgoVersion?: number },
 ): Book100Scoreboard {
-  const live = rounds.filter(isLiveBook100Slip);
-  const backtest = rounds.filter((r) => !isLiveBook100Slip(r));
-  const fullyGraded = rounds.filter(isFullyGraded).length;
+  // Book 1.5 was removed 2026-12-31; legacy slips are excluded entirely.
+  const active = rounds.filter((r) => (r.targetOdds as number) !== 1.5);
+  const live = active.filter(isLiveBook100Slip);
+  const backtest = active.filter((r) => !isLiveBook100Slip(r));
+  const fullyGraded = active.filter(isFullyGraded).length;
   return {
     provider,
     generatedAt: new Date().toISOString(),
     currentAlgoVersion: opts?.currentAlgoVersion ?? null,
     coverage: {
-      totalSlips: rounds.length,
+      totalSlips: active.length,
       liveSlips: live.length,
       backtestSlips: backtest.length,
       fullyGraded,
-      pending: rounds.length - fullyGraded,
-      fullyGradedPct: rounds.length > 0 ? round2((fullyGraded / rounds.length) * 100) : 0,
+      pending: active.length - fullyGraded,
+      fullyGradedPct: active.length > 0 ? round2((fullyGraded / active.length) * 100) : 0,
     },
     live: section(live),
     backtest: section(backtest),

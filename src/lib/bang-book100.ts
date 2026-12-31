@@ -104,17 +104,30 @@ interface Book100Candidate {
 }
 
 export type Book100Mode = "low" | "big";
-export type BookOddsTarget = 1.5 | 2 | 5 | 10 | 20 | 50 | 100;
-export const BOOK_ODDS_TARGETS: BookOddsTarget[] = [1.5, 2, 5, 10, 20, 50, 100];
+// Book targets (2026-12-31): Book 1.5 removed, Book 3 and Book 4 added.
+export type BookOddsTarget = 2 | 3 | 4 | 5 | 10 | 20 | 50 | 100;
+export const BOOK_ODDS_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10, 20, 50, 100];
 
 export function formatBookTargetLabel(target: BookOddsTarget | number): string {
-  return target === 1.5 ? "1.50" : String(target);
+  return String(target);
 }
 
 export function getBookTargetSolveOdds(target: BookOddsTarget): number {
-  if (target === 1.5) return 1.51;
-  if (target === 2) return 2.02;
-  return Math.round(target * 1.02 * 100) / 100;
+  // Small buffer above the target so booking-time odds drift still clears
+  // it, kept tight because every extra odds point lowers the win chance.
+  return Math.round(target * 1.01 * 100) / 100;
+}
+
+/** Nearest book target at or below a slip's total odds (legacy fallback). */
+export function resolveBookOddsTarget(totalOdds: number): BookOddsTarget {
+  if (totalOdds >= 100) return 100;
+  if (totalOdds >= 50) return 50;
+  if (totalOdds >= 20) return 20;
+  if (totalOdds >= 10) return 10;
+  if (totalOdds >= 5) return 5;
+  if (totalOdds >= 4) return 4;
+  if (totalOdds >= 3) return 3;
+  return 2;
 }
 
 export interface Book100WavePlan {
@@ -1231,20 +1244,15 @@ function getStrategyMaxLegs(
   targetOdds: number,
   mode: Book100Mode = "low",
 ): number {
-  // v10: On 10x Big (7..14), 5-6 leg chains went 0/12 (-100% ROI) while 3L hit +11.9% ROI
-  if (mode === "big" && targetOdds >= 7 && targetOdds <= 14) {
-    return 3;
-  }
+  void mode;
   if (strategy === "sniper") {
-    if (targetOdds <= 1.65) return 2;
-    if (targetOdds <= 2.3) return 2;
+    if (targetOdds <= 2.3) return 3;
     if (targetOdds <= 6) return 4;
     if (targetOdds <= 12) return 6;
     if (targetOdds <= 25) return 7;
     return 9;
   }
   if (strategy === "micro_anchor") {
-    if (targetOdds <= 1.65) return 4;
     if (targetOdds <= 2.5) return 4;
     return 9;
   }
@@ -1265,29 +1273,17 @@ function scoreCandidateForStrategy(
   mode: Book100Mode,
   drawPctRecent = 0,
 ): number {
-  // Phase 1: every strategy scores by log win-probability. Calibration and
-  // edge are already inside c.prob; adding them again here double-counted
-  // the same signal and inflated longshot slips. Only small structural
-  // preferences remain (single-leg acceptance, micro anchors, odds shape).
+  // Pure log win-probability minus a small per-leg cost. Strategy, mode,
+  // league and regime bonuses were hand-tuned in-sample lifts that pulled
+  // the solver away from the slip most likely to win; candidate
+  // probability already carries calibration. Strategies now differ only
+  // by their candidate tiers and leg caps, and the portfolio score picks
+  // the highest-probability slip among them.
+  void strategy;
+  void targetOdds;
   void drawPctRecent;
-  const logP = Math.log(c.prob) * (targetOdds <= 2.2 ? 1.1 : 1.0);
   const perLegCost = mode === "low" ? 0.015 : 0.01;
-  if (strategy === "sniper") {
-    const singleOk =
-      targetOdds <= 1.65 ? c.prob >= 0.68 : targetOdds <= 2.3 ? c.prob >= 0.49 : false;
-    return logP - perLegCost + (c.odds >= targetOdds && singleOk ? 0.05 : 0);
-  }
-  if (strategy === "micro_anchor") {
-    const microLift = c.isMicroAnchor ? 0.03 : c.prob >= 0.78 ? 0.015 : -0.015;
-    return logP - perLegCost + microLift;
-  }
-  if (strategy === "value_combo") {
-    const shape =
-      c.odds > 9.0 ? -0.1 - (c.odds - 9.0) * 0.02 : c.odds >= 1.3 ? 0 : -0.05;
-    return logP - perLegCost + shape;
-  }
-  // edge_band / twin_regime: plain log-probability.
-  return logP - perLegCost;
+  return Math.log(c.prob) - perLegCost;
 }
 
 function solveWaveWithTier(
@@ -1327,34 +1323,18 @@ function solveWaveWithTier(
   let bestBuffered: DpState | null = null;
   let bestBufferedObj = -Infinity;
 
-  const minLegsFloor =
-    mode !== "low"
-      ? 1
-      : targetOdds <= 1.65
-        ? 2
-        : targetOdds >= 8.5 && targetOdds <= 14
-          ? 4
-          : targetOdds >= 4.2
-            ? 2
-            : 1;
-
-  const overshootThreshold =
-    targetOdds <= 1.65
-      ? 1.56
-      : targetOdds <= 2.2
-        ? targetOdds * 1.03
-        : targetOdds * 1.07;
-  const overshootBase =
-    targetOdds <= 1.65 ? 1.53 : targetOdds <= 2.2 ? targetOdds * 1.01 : targetOdds * 1.04;
-  const overshootSlope =
-    targetOdds <= 1.65 ? 3.5 : targetOdds <= 2.2 ? 1.85 : targetOdds <= 14 ? 1.35 : 0.9;
+  // Tight odds discipline: a slip that overshoots its target (e.g. @11.5
+  // for Book 10) wins less often for no benefit, so overshoot is penalized
+  // hard and early. No forced minimum leg count: leg count is chosen by
+  // win probability alone.
+  const overshootThreshold = targetOdds * 1.03;
+  const overshootBase = targetOdds * 1.01;
+  const overshootSlope = 2.2;
 
   const completedObj = (st: DpState, prod: number): number => {
     const overshootPenalty =
       prod > overshootThreshold ? Math.log(prod / overshootBase) * overshootSlope : 0;
-    const legFloorPenalty =
-      st.legCount < minLegsFloor && !(targetOdds <= 1.65 && st.prob >= 0.68) ? -0.75 : 0;
-    return st.obj - overshootPenalty + legFloorPenalty;
+    return st.obj - overshootPenalty;
   };
 
   let perMatchCands = candsCache?.get(maxOdd);
@@ -1387,109 +1367,34 @@ function solveWaveWithTier(
     for (let ci = 0; ci < cands.length; ci++) {
       const c = cands[ci];
 
-      // Strictly isolated Book 10-only safeguard (never touches 1.5x, 2x, 5x, 20x, 50x, 100x)
-      let book10Adj = 0;
-      if (isBook10) {
+      // Book 10 structural vetoes only (high-margin trap markets). The
+      // old per-market bonus adjustments were removed: they distorted the
+      // win-probability objective with in-sample lifts.
+      if (isBook10 && !allowTrapFallback) {
         const mid = c.leg.marketId;
         const oid = c.leg.outcomeId;
         if (ctx?.provider === "bang") {
-          if (!allowTrapFallback) {
-            if (mid === "21") continue; // Exact Goals: 12 single-leg kills (12.9%)
-            if (mid === "20" && oid === "13") continue; // Away U1.5: 0/8
-            if (c.marketKey === "away" && c.odds >= 1.9) continue; // Away (2): 20% (-20.4% edge)
-          }
-          if (c.marketKey === "bttsNo") book10Adj += 0.045;
-          else if (c.marketKey === "home") book10Adj += 0.025;
-          // Smart goal-wave gate for Over 3.5 on Bangbet Book 10
-          if (c.marketKey === "over35") {
-            if (c.odds < 2.6 && recentO25Pct >= 52) {
-              book10Adj += 0.04;
-            } else {
-              book10Adj -= 0.12;
-            }
-          }
+          if (mid === "21") continue; // Exact Goals
+          if (mid === "20" && oid === "13") continue; // Away U1.5
+          if (c.marketKey === "away" && c.odds >= 1.9) continue;
         } else if (ctx?.provider === "pawa") {
-          if (!allowTrapFallback) {
-            if (mid === "47" && oid === "418") continue; // HT/FT 1/1: 6 single-leg kills (-9.0%)
-            if (c.marketKey === "under25") continue; // Under 2.5: -15.3% edge
-            if (c.marketKey === "under15") continue; // Under 1.5: 0/4
-          }
-          if (c.marketKey === "over15" && c.odds < 1.32) book10Adj -= 0.085;
-          if (c.marketKey === "home") book10Adj += 0.032;
-          else if (c.marketKey === "bttsNo") book10Adj += 0.028;
-          else if (c.marketKey === "dc12") book10Adj += 0.015;
-          // Smart goal-wave gate for Over 3.5 on betPawa Book 10
-          if (c.marketKey === "over35") {
-            if (c.odds <= 2.35 && recentO25Pct >= 62) {
-              book10Adj += 0.055; // offset pawa trap penalty gently only during hot goal waves
-            } else {
-              book10Adj -= 0.06;
-            }
-          }
+          if (mid === "47" && oid === "418") continue; // HT/FT 1/1
+          if (c.marketKey === "under25") continue;
+          if (c.marketKey === "under15") continue;
         }
       }
 
-      const modeCandidateBonus =
-        mode === "big"
-          ? targetOdds <= 2.3 && c.odds >= 1.48 && c.odds <= 2.25
-            ? 0.18
-            : c.odds >= 2.0 && c.odds <= 6.5
-              ? 0.22
-              : c.odds > 6.5 && c.odds <= 8.5
-                ? 0.08
-                : c.odds > 8.5
-                  ? -0.24 - (c.odds - 8.5) * 0.04
-                  : c.odds >= 1.65
-                    ? 0.04
-                    : -0.22
-          : 0;
       const learnedPenalty = lp
         ? (lp[`mkt::${c.marketKey}`] ?? 0) +
           (lp[`lg::${leagueName}`] ?? 0) +
           (lp[`band::${getOddsBucket(c.odds)}`] ?? 0)
         : 0;
-      const drawRegimeShield =
-        recentDrawPct >= 32
-          ? c.marketKey === "dc12"
-            ? -0.075
-            : c.marketKey === "home" || c.marketKey === "away"
-              ? -0.055
-              : c.marketKey === "over15" || c.marketKey === "dc1X" || c.marketKey === "dcX2"
-                ? 0.022
-                : 0
-          : recentDrawPct >= 28
-            ? c.marketKey === "dc12"
-              ? -0.05
-              : c.marketKey === "home" || c.marketKey === "away"
-                ? -0.036
-                : c.marketKey === "over15" || c.marketKey === "dc1X" || c.marketKey === "dcX2"
-                  ? 0.014
-                  : 0
-            : 0;
-      const lgLow = leagueName.toLowerCase();
-      let leagueRegimeAdj = 0;
-      if (targetOdds <= 14) {
-        if (ctx?.provider === "pawa") {
-          if (lgLow.includes("german")) leagueRegimeAdj = -0.045;
-          else if (lgLow.includes("dutch") || lgLow.includes("netherland")) leagueRegimeAdj = -0.024;
-          else if (lgLow.includes("spanish")) leagueRegimeAdj = 0.022;
-          else if (lgLow.includes("portugu")) leagueRegimeAdj = 0.016;
-        } else if (ctx?.provider === "bang") {
-          if (lgLow.includes("champions")) leagueRegimeAdj = -0.072;
-          else if (lgLow.includes("nations") || lgLow.includes("euro")) leagueRegimeAdj = -0.024;
-          else if (lgLow.includes("english") || lgLow.includes("asian")) leagueRegimeAdj = 0.022;
-        }
-      }
       pre.push({
         c,
         logC: Math.log(c.odds),
         baseDeltaObj:
           scoreCandidateForStrategy(c, strategy, targetOdds, mode, recentDrawPct) +
-          modeCandidateBonus +
-          learnedPenalty +
-          drawRegimeShield +
-          leagueRegimeAdj +
-          book10Adj,
+          learnedPenalty,
         mktCap: checkMarketCap ? getMaxPerMarketForTarget(c.marketKey, targetOdds) : 999,
       });
     }
@@ -1504,19 +1409,17 @@ function solveWaveWithTier(
     for (const st of dp.values()) {
       relax(Math.min(maxB, Math.floor(st.logOdds / STEP)), st);
       if (st.legCount >= maxLegsCap || st.exactOdds >= targetOdds) continue;
-      const sameLeaguePenalty = dpHasLeague(st, leagueName) ? -0.015 : 0.008;
 
       for (let ci = 0; ci < pre.length; ci++) {
         const p = pre[ci];
         const c = p.c;
         const prevMktCount = dpCountMarket(st, c.marketKey);
         if (checkMarketCap && prevMktCount >= p.mktCap) continue;
-        const repeatMktPenalty = -0.022 * Math.max(0, prevMktCount - 1);
 
         const exactOdds = st.exactOdds * c.odds;
         const logOdds = st.logOdds + p.logC;
 
-        const candObj = st.obj + p.baseDeltaObj + sameLeaguePenalty + repeatMktPenalty;
+        const candObj = st.obj + p.baseDeltaObj;
         const prod = Math.round(exactOdds * 100) / 100;
 
         if (prod >= targetOdds) {
@@ -1593,29 +1496,16 @@ function scorePortfolioPlan(
   const legN = Math.max(1, legs.length);
   const trueProb = clamp(state.prob, 0.0001, 0.99);
 
-  // Strict unbiased evaluation with tight odds discipline (Book 10 strictly capped against >11.8x overshoot)
-  const isBook10Score = targetOdds >= 8.5 && targetOdds <= 14;
-  const overshootBase =
-    targetOdds <= 1.65 ? 1.55 : targetOdds <= 2.2 ? targetOdds * 1.015 : targetOdds * 1.055;
-  const overshootSlope =
-    targetOdds <= 1.65 ? 3.8 : targetOdds <= 2.2 ? 2.1 : isBook10Score ? 1.85 : 1.0;
+  // Portfolio score = log win-probability minus tight odds-overshoot cost
+  // and per-leg drag. Overshooting the target only lowers the win chance,
+  // so it is penalized from +1% above the solve odds. No forced leg-count
+  // structure: the slip most likely to win wins the comparison.
+  const overshootBase = targetOdds * 1.01;
   const overshootCost =
-    (totalOdds > overshootBase ? Math.log(totalOdds / overshootBase) * overshootSlope : 0) +
-    (isBook10Score && totalOdds > 11.8 ? Math.log(totalOdds / 11.8) * 3.4 : 0);
+    totalOdds > overshootBase ? Math.log(totalOdds / overshootBase) * 2.2 : 0;
   const legVigDrag = legN * (mode === "low" ? 0.022 : 0.03);
 
-  // Enforce empirically proven min leg structures in Low mode:
-  // Book 1.50: 2L+ micro pairs (69%) over fragile 1L@2.05 (50%); Book 5: >=2L; Book 10: >=4L (4-6L tight=12-17% vs 2-3L=6-8%)
-  let lowStructPenalty = 0;
-  if (mode === "low") {
-    if (targetOdds <= 1.65 && legN === 1 && trueProb < 0.68) lowStructPenalty = -0.85;
-    else if (targetOdds >= 4.2 && targetOdds < 8.5 && legN === 1) lowStructPenalty = -0.65;
-    else if (targetOdds >= 8.5 && targetOdds <= 14 && legN < 4) lowStructPenalty = -0.42;
-  }
-
-  // Phase 1: portfolio score is log win-probability minus odds-overshoot and
-  // per-leg drag only. Calibration/twin lifts were double-counted signals.
-  return Math.log(trueProb) - legVigDrag - overshootCost + lowStructPenalty;
+  return Math.log(trueProb) - legVigDrag - overshootCost;
 }
 
 function solveSingleWave(
@@ -1634,19 +1524,20 @@ function solveSingleWave(
   ): Book100WavePlan | null => {
     const strategyMatrix: Array<{ strategy: BookStrategyId; tiers: number[] }> =
       mode === "low"
-        ? minOdds <= 1.75
+        ? minOdds <= 2.3
           ? [
-              { strategy: "micro_anchor", tiers: [1.34, 1.46, 1.6] },
-              { strategy: "sniper", tiers: [1.38, 1.5] },
-              { strategy: "edge_band", tiers: [1.36, 1.48, 1.65] },
-              { strategy: "twin_regime", tiers: [1.48, 1.7] },
+              { strategy: "sniper", tiers: [1.55, 2.15, 2.42] },
+              { strategy: "edge_band", tiers: [1.55, 1.85, 2.42] },
+              { strategy: "twin_regime", tiers: [1.85, 2.42] },
+              { strategy: "micro_anchor", tiers: [1.42, 1.68] },
             ]
-          : minOdds <= 2.3
+          : minOdds <= 5
             ? [
-                { strategy: "sniper", tiers: [1.55, 2.15, 2.42] },
-                { strategy: "edge_band", tiers: [1.55, 1.85, 2.42] },
-                { strategy: "twin_regime", tiers: [1.85, 2.42] },
-                { strategy: "micro_anchor", tiers: [1.42, 1.68] },
+                // Book 3 / 4 / 5: short slips from strong legs.
+                { strategy: "sniper", tiers: [1.85, 2.45, 3.2] },
+                { strategy: "edge_band", tiers: [1.55, 1.95, 2.48] },
+                { strategy: "twin_regime", tiers: [1.95, 2.8] },
+                { strategy: "micro_anchor", tiers: [1.48, 1.85] },
               ]
             : minOdds <= 10
               ? [
@@ -1848,7 +1739,9 @@ function solveBook10Over35Wave(
 ): Book100WavePlan | null {
   if (matches.length < 2) return null;
   const minOdds = opts?.minOdds ?? 10.0;
-  const maxLegs = Math.min(3, Math.max(2, opts?.maxLegs ?? 3));
+  // No forced leg count: the solver chooses however many legs give the
+  // highest win probability at >= minOdds (safety cap only).
+  const maxLegs = Math.min(8, Math.max(2, opts?.maxLegs ?? 8));
   const cal = opts?.calibration;
   const provider = opts?.provider;
 
@@ -1898,39 +1791,50 @@ function solveBook10Over35Wave(
   }
 
   if (cands.length < 2) return null;
-  // Keep the top 14 highest-scoring analyzed Over 3.5 candidates for exact combinatorial search
-  cands.sort((a, b) => b.score - a.score);
-  const pool = cands.slice(0, 14);
+  // Candidate pool: strongest probabilities plus the best value legs, so
+  // both short slips (bigger odds) and longer slips (safer legs) compete.
+  const byProb = [...cands].sort((a, b) => b.prob - a.prob).slice(0, 14);
+  const byEdge = [...cands].sort((a, b) => b.edge - a.edge).slice(0, 10);
+  const poolMap = new Map<string, O35Cand>();
+  for (const c of [...byProb, ...byEdge]) poolMap.set(c.leg.matchId, c);
+  const pool = [...poolMap.values()].sort((a, b) => b.prob - a.prob);
 
   let best: { legs: O35Cand[]; totalOdds: number; prob: number; obj: number } | null = null;
-  const consider = (combo: O35Cand[]) => {
-    if (combo.length < 2 || combo.length > maxLegs) return;
-    const rawOdds = combo.reduce((p, x) => p * x.odds, 1);
+  const consider = (combo: O35Cand[], rawOdds: number, prob: number) => {
     const totalOdds = Math.round(rawOdds * 100) / 100;
-    if (totalOdds < minOdds) return;
-    const prob = combo.reduce((p, x) => p * x.prob, 1);
-    const avgScore = combo.reduce((s, x) => s + x.score, 0) / combo.length;
-    const overshootPen = totalOdds > 13.5 ? Math.log(totalOdds / 13.5) * 1.65 : 0;
-    // Slight diversity bonus for distinct leagues inside the 2–3 leg slip
-    const uniqueLgs = new Set(combo.map((x) => x.leg.leagueName)).size;
-    const divBonus = uniqueLgs === combo.length ? 0.04 : 0;
-    const obj = Math.log(clamp(prob, 0.0005, 0.99)) + avgScore * 0.6 + divBonus - overshootPen;
+    if (combo.length < 2 || totalOdds < minOdds) return;
+    // Objective: log win-probability, tight overshoot penalty, small
+    // per-leg drag. Nothing else — the slip most likely to win wins.
+    const overshootPen =
+      totalOdds > minOdds * 1.1 ? Math.log(totalOdds / (minOdds * 1.05)) * 2.2 : 0;
+    const obj =
+      Math.log(clamp(prob, 0.0005, 0.99)) - combo.length * 0.015 - overshootPen;
     if (!best || obj > best.obj) {
-      best = { legs: combo, totalOdds, prob, obj };
+      best = { legs: [...combo], totalOdds, prob, obj };
     }
   };
 
-  // Exhaustive exact search for 2-leg and 3-leg combos (at most 14 choose 2 + 14 choose 3 = 455 checks!)
-  for (let i = 0; i < pool.length; i++) {
-    for (let j = i + 1; j < pool.length; j++) {
-      consider([pool[i], pool[j]]);
-      if (maxLegs >= 3) {
-        for (let k = j + 1; k < pool.length; k++) {
-          consider([pool[i], pool[j], pool[k]]);
-        }
-      }
-    }
+  // Branch-and-bound over the pool. Once a combo reaches minOdds it is
+  // considered and never extended (extra legs only lower win probability
+  // and raise overshoot, so extensions are strictly worse).
+  const suffixOdds: number[] = new Array(pool.length + 1).fill(1);
+  for (let i = pool.length - 1; i >= 0; i--) {
+    suffixOdds[i] = suffixOdds[i + 1] * pool[i].odds;
   }
+  const combo: O35Cand[] = [];
+  const search = (idx: number, rawOdds: number, prob: number) => {
+    if (rawOdds >= minOdds) {
+      consider(combo, rawOdds, prob);
+      return;
+    }
+    if (idx >= pool.length || combo.length >= maxLegs) return;
+    if (rawOdds * suffixOdds[idx] < minOdds) return;
+    combo.push(pool[idx]);
+    search(idx + 1, rawOdds * pool[idx].odds, prob * pool[idx].prob);
+    combo.pop();
+    search(idx + 1, rawOdds, prob);
+  };
+  search(0, 1, 1);
 
   if (!best) return null;
   const chosen = best as { legs: O35Cand[]; totalOdds: number; prob: number; obj: number };
@@ -1964,8 +1868,8 @@ function solveBook10Over35Wave(
 
 /**
  * Dedicated Book 10 (Over 3.5) builder: strictly isolated from the primary Book 10 button
- * and all other book targets. Picks ONLY Over 3.5 legs using full Poisson, calibration,
- * RNG-brain, twin-pattern, league-goal, and line-move analysis — maximum 3 legs, >= 10x odds.
+ * and all other book targets. Picks ONLY Over 3.5 legs; leg count is chosen
+ * by win probability (no forced 3-leg cap), >= 10x odds.
  */
 export function buildBook10Over35Plan(
   upcomingMatches: VirtualUpcomingMatch[],

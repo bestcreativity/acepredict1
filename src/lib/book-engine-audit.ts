@@ -86,7 +86,7 @@ export interface BookEngineAuditReport {
   saferSwaps: Array<{ pattern: string; count: number }>;
 }
 
-const ORDERED_TARGETS: BookOddsTarget[] = [1.5, 2, 5, 10, 20, 50, 100];
+const ORDERED_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10, 20, 50, 100];
 
 function resolveTarget(r: Book100RoundHistoryItem): BookOddsTarget {
   if (r.targetOdds && ORDERED_TARGETS.includes(r.targetOdds)) return r.targetOdds;
@@ -95,8 +95,9 @@ function resolveTarget(r: Book100RoundHistoryItem): BookOddsTarget {
   if (r.totalOdds >= 20) return 20;
   if (r.totalOdds >= 10) return 10;
   if (r.totalOdds >= 5) return 5;
-  if (r.totalOdds >= 2) return 2;
-  return 1.5;
+  if (r.totalOdds >= 4) return 4;
+  if (r.totalOdds >= 3) return 3;
+  return 2;
 }
 
 function normalizeMarketName(leg: Book100RoundLegResult): string {
@@ -443,7 +444,7 @@ export function buildEngineAuditReport(
 
       if (total >= 10 && winPct > bestWinPct) {
         bestWinPct = winPct;
-        bestTargetLabel = `${target === 1.5 ? "1.50" : target}x ${mode === "big" ? "Big" : "Small"}`;
+        bestTargetLabel = `${target}x ${mode === "big" ? "Big" : "Small"}`;
       }
 
       targets.push({
@@ -465,7 +466,7 @@ export function buildEngineAuditReport(
     }
   }
 
-  // Champion (older 70%) vs Challenger (newest 30%) gate on core targets (1.5x–5x)
+  // Champion (older 70%) vs Challenger (newest 30%) gate on core targets (2x–5x)
   const coreTrain = trainSet.filter((r) => resolveTarget(r) <= 5);
   const coreTest = testSet.filter((r) => resolveTarget(r) <= 5);
   const coreTrainWin = coreTrain.length > 0 ? coreTrain.filter((r) => r.status === "won").length / coreTrain.length : 0;
@@ -484,8 +485,8 @@ export function buildEngineAuditReport(
     }
   }
 
-  // Core flat-bankroll simulation (1.5x & 2x low-odd anchor track)
-  const coreLow = settled.filter((r) => r.mode === "low" && resolveTarget(r) <= 2);
+  // Core flat-bankroll simulation (2x–5x low-odd anchor track)
+  const coreLow = settled.filter((r) => r.mode === "low" && resolveTarget(r) <= 5);
   let coreBankroll = 0;
   let corePeak = 0;
   let coreMaxDd = 0;

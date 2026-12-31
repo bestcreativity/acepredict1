@@ -83,7 +83,7 @@ const HISTORY_FILE = "virtual-history.json";
 const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
-const PAWA_BOOK_ALGO_VERSION = 21; // Phase 1 calibrated probabilities (2026-12-31)
+const PAWA_BOOK_ALGO_VERSION = 22; // Book 2/3/4/5/10/20/50/100, pure win-prob solver (2026-12-31)
 const MAX_PAWA_BOOK100_ROUNDS = 400; // Phase 2: longer live record for the scoreboard
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
@@ -7470,9 +7470,11 @@ function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
       for (const r of parsed.rounds ?? []) {
         if (!r?.roundId || !Array.isArray(r.legs)) continue;
         const mode: Book100Mode = r.mode === "big" ? "big" : "low";
+        if ((r.targetOdds as number) === 1.5) continue; // Book 1.5 removed
         const target: BookOddsTarget =
-          r.targetOdds === 1.5 ||
           r.targetOdds === 2 ||
+          r.targetOdds === 3 ||
+          r.targetOdds === 4 ||
           r.targetOdds === 5 ||
           r.targetOdds === 10 ||
           r.targetOdds === 20 ||
@@ -7518,6 +7520,7 @@ function hydratePawaBook100StoreFromKv(map: Map<string, SavedPawaBook100Round>):
     .then((remote) => {
       for (const rec of remote?.rounds ?? []) {
         if (!rec?.roundId || !Array.isArray(rec.legs)) continue;
+        if ((rec.targetOdds as number) === 1.5) continue; // Book 1.5 removed
         const key = makePawaBook100Key(
           rec.roundId,
           rec.mode === "big" ? "big" : "low",
@@ -7537,7 +7540,7 @@ function savePawaBook100Store(map: Map<string, SavedPawaBook100Round>): void {
   try {
     const sorted = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
-      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 15);
+      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 17);
     const payload = { updatedAt: new Date().toISOString(), rounds: sorted };
     writeFileAtomicSync(PAWA_BOOK100_FILE, JSON.stringify(payload));
     if (isRemoteKvConfigured()) {
@@ -7710,7 +7713,6 @@ function solvePawaBook100SingleTask(
           {
             provider: "pawa",
             minOdds: 10,
-            maxLegs: 3,
             calibration: bookCalibration,
             rngBrain,
           },
@@ -7732,7 +7734,7 @@ function solvePawaBook100SingleTask(
   if (
     reconstructed &&
     reconstructed.totalOdds >= task.target &&
-    (task.variant !== "over35" || (reconstructed.legs.length > 0 && reconstructed.legs.length <= 3))
+    (task.variant !== "over35" || reconstructed.legs.length > 0)
   ) {
     store.set(key, {
       roundId: prep.key,
@@ -8009,11 +8011,10 @@ function recordPawaLiveBook100Plans(
       const plan = buildBook10Over35WavePlan(waveMatches, {
         provider: "pawa",
         minOdds: 10,
-        maxLegs: 3,
         calibration: bookCalibration,
         rngBrain,
       });
-      if (plan && plan.legs.length <= 3) recordPlan("big", 10, "over35", plan);
+      if (plan) recordPlan("big", 10, "over35", plan);
     }
   }
 

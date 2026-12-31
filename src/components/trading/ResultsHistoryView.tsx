@@ -801,9 +801,11 @@ export function ResultsHistoryView({
             ? 10
             : r.totalOdds >= 5
               ? 5
-              : r.totalOdds >= 2
-                ? 2
-                : 1.5);
+              : r.totalOdds >= 4
+                ? 4
+                : r.totalOdds >= 3
+                  ? 3
+                  : 2);
 
   const hasBook100Hist = book100Rounds !== undefined;
   const matchdayKeySet = useMemo(
@@ -823,8 +825,9 @@ export function ResultsHistoryView({
       BookOddsTarget,
       { count: number; won: number; lost: number; booked: number }
     > = {
-      1.5: { count: 0, won: 0, lost: 0, booked: 0 },
       2: { count: 0, won: 0, lost: 0, booked: 0 },
+      3: { count: 0, won: 0, lost: 0, booked: 0 },
+      4: { count: 0, won: 0, lost: 0, booked: 0 },
       5: { count: 0, won: 0, lost: 0, booked: 0 },
       10: { count: 0, won: 0, lost: 0, booked: 0 },
       20: { count: 0, won: 0, lost: 0, booked: 0 },
@@ -949,7 +952,7 @@ export function ResultsHistoryView({
   }, [filteredBook100Rounds]);
 
   // --- LAST SEASON (previous completed/prior season matchdays + slips) ---
-  const lastSeasonTargetsOrdered: BookOddsTarget[] = [100, 50, 20, 10, 5, 2, 1.5];
+  const lastSeasonTargetsOrdered: BookOddsTarget[] = [100, 50, 20, 10, 5, 4, 3, 2];
 
   const lastSeasonInfo = useMemo(() => {
     const currentSeasonId =
@@ -1069,8 +1072,9 @@ export function ResultsHistoryView({
       20: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       10: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      4: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
+      3: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       2: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
-      1.5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
     };
 
     const statsO35 = { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 };
@@ -1489,7 +1493,7 @@ export function ResultsHistoryView({
                       setMatchdayOpen(false);
                     }}
                     aria-expanded={bookHistCollapseOpen}
-                    title="Open Book multipliers (1.50–100) and Low/Big Odd switcher"
+                    title="Open Book multipliers (2–100) and Low/Big Odd switcher"
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
                       bookHistCollapseOpen || showBook100Hist
                         ? "border-[#0ECB81] bg-[#0ECB81] text-[#0B0E11]"

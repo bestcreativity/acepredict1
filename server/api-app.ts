@@ -2429,8 +2429,8 @@ export function createApiApp(): express.Express {
                   : ("low" as const),
               targetOdds: (() => {
                 const n = Number((rawMeta as Record<string, unknown>).targetOdds);
-                return n === 1.5 || n === 2 || n === 5 || n === 10 || n === 20 || n === 50 || n === 100
-                  ? (n as 1.5 | 2 | 5 | 10 | 20 | 50 | 100)
+                return n === 2 || n === 3 || n === 4 || n === 5 || n === 10 || n === 20 || n === 50 || n === 100
+                  ? (n as 2 | 3 | 4 | 5 | 10 | 20 | 50 | 100)
                   : (100 as const);
               })(),
               variant:
