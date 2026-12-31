@@ -8,6 +8,7 @@ import {
   writeDataAtomicAsync,
   writeDataAtomicSync,
 } from "./runtime-storage.ts";
+import { autoTrainCalibration } from "./auto-train.ts";
 import {
   saveBookedTrade,
   type BookedTradeRecord,
@@ -6599,7 +6600,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       });
     }
     const pawaCalInput = [...pawaCalById.values()];
-    const bookCalibration = buildBookCalibrationProfile(pawaCalInput, []);
+    const { calibration: bookCalibration } = autoTrainCalibration("pawa", pawaCalInput, []);
     recordPawaLiveBook100Plans(upcomingMatches, bookCalibration, rngBrain);
     const book100Rounds = buildPawaBook100History(
       analytics.sortedMatches,

@@ -1,5 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { BangLabWorkspace } from "@/components/trading/BangLabWorkspace";
+import { lazy, Suspense } from "react";
+
+const BangLabWorkspace = lazy(() =>
+  import("@/components/trading/BangLabWorkspace").then((m) => ({
+    default: m.BangLabWorkspace,
+  })),
+);
+
+function BangLabRoute() {
+  return (
+    <Suspense fallback={null}>
+      <BangLabWorkspace />
+    </Suspense>
+  );
+}
 
 export const Route = createFileRoute("/bang-lab")({
   head: () => ({
@@ -12,5 +26,5 @@ export const Route = createFileRoute("/bang-lab")({
       },
     ],
   }),
-  component: BangLabWorkspace,
+  component: BangLabRoute,
 });

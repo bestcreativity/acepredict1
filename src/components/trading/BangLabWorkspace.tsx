@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -9,7 +9,11 @@ import {
 } from "lucide-react";
 import { TradingHeader } from "@/components/layout/TradingHeader";
 import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
-import { ResultsHistoryView } from "@/components/trading/ResultsHistoryView";
+const ResultsHistoryView = lazy(() =>
+  import("@/components/trading/ResultsHistoryView").then((m) => ({
+    default: m.ResultsHistoryView,
+  })),
+);
 import { fetchBangLabClient, type BangLabResponse } from "@/lib/bang-api";
 
 // Toggle to false to unhide Market, TTT, RNG Brain, and More Markets buttons in Bang Lab.
@@ -472,6 +476,7 @@ export function BangLabWorkspace() {
         ) : null}
 
         {data ? (
+          <Suspense fallback={null}>
           <ResultsHistoryView
             patterns={data.preMatchPatterns}
             rngBrain={data.rngBrain}
@@ -517,6 +522,7 @@ export function BangLabWorkspace() {
               };
             })}
           />
+          </Suspense>
         ) : null}
       </main>
     </div>

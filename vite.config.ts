@@ -158,6 +158,25 @@ export default defineConfig(() => {
         'workbox-window',
       ],
     },
+    build: {
+      cssCodeSplit: true,
+      chunkSizeWarningLimit: 700,
+      rollupOptions: {
+        output: {
+          // Split stable vendor code into long-cached chunks so app
+          // updates only re-download the small app chunk.
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (/node_modules\/(react|react-dom|scheduler)\//.test(id)) return 'react-vendor';
+            if (id.includes('@tanstack')) return 'tanstack-vendor';
+            if (id.includes('firebase') || id.includes('@supabase')) return 'data-vendor';
+            if (id.includes('@radix-ui') || id.includes('lucide-react') || id.includes('sonner')) return 'ui-vendor';
+            if (id.includes('@capacitor')) return 'native-vendor';
+            return 'vendor';
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.

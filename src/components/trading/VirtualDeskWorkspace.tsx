@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -23,10 +23,27 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { TradingHeader } from "@/components/layout/TradingHeader";
-import { Over25HtFtLabPanel } from "@/components/trading/Over25HtFtLabPanel";
+const Over25HtFtLabPanel = lazy(() =>
+  import("@/components/trading/Over25HtFtLabPanel").then((m) => ({
+    default: m.Over25HtFtLabPanel,
+  })),
+);
 import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
-import { ResultsHistoryView } from "@/components/trading/ResultsHistoryView";
-import { PageBookedHistoryPanel } from "@/components/trading/PageBookedHistoryPanel";
+const ResultsHistoryView = lazy(() =>
+  import("@/components/trading/ResultsHistoryView").then((m) => ({
+    default: m.ResultsHistoryView,
+  })),
+);
+const PageBookedHistoryPanel = lazy(() =>
+  import("@/components/trading/PageBookedHistoryPanel").then((m) => ({
+    default: m.PageBookedHistoryPanel,
+  })),
+);
+const PanelFallback = () => (
+  <div className="animate-pulse rounded-xl border border-[#2B3139] bg-[#12161C] p-4 text-[12px] text-[#848E9C]">
+    Loading…
+  </div>
+);
 import { useBookedHistory } from "@/lib/booked-history-context";
 import {
   bookVirtualDeskPicks,
@@ -714,6 +731,7 @@ export function VirtualDeskWorkspace() {
         />
 
         {/* RESULTS HISTORY (EXACT MIRROR OF Trading Card WITH PAST 100 MATCHDAYS) */}
+        <Suspense fallback={<PanelFallback />}>
         <ResultsHistoryView
           patterns={data?.preMatchPatterns ?? []}
           rngBrain={data?.rngBrain}
@@ -771,6 +789,7 @@ export function VirtualDeskWorkspace() {
             }));
           })()}
         />
+        </Suspense>
 
         {/* ONE QUIET TOGGLE FOR FULL LABS, TOOLS & HISTORY */}
         {!BOOKING_ONLY_MODE ? (
@@ -3132,6 +3151,7 @@ export function VirtualDeskWorkspace() {
             {isSectionOpen("o25-htft") ? (
               <div className="mt-3">
                 {data?.over25HtFtStudy ? (
+                  <Suspense fallback={<PanelFallback />}>
                   <Over25HtFtLabPanel
                     study={data.over25HtFtStudy}
                     upcomingMatches={data.upcomingMatches}
@@ -3140,6 +3160,7 @@ export function VirtualDeskWorkspace() {
                       setActiveTab("upcoming");
                     }}
                   />
+                  </Suspense>
                 ) : (
                   <div className="py-6 text-center text-xs text-[#848E9C]">
                     Loading deep Over 2.5 &amp; HT/FT study data…
@@ -3339,7 +3360,9 @@ export function VirtualDeskWorkspace() {
               </section>
             ) : null}
 
-            <PageBookedHistoryPanel pageKey="virtual-desk" pageLabel="PAWA LAB" />
+            <Suspense fallback={<PanelFallback />}>
+              <PageBookedHistoryPanel pageKey="virtual-desk" pageLabel="PAWA LAB" />
+            </Suspense>
           </div>
         ) : null}
           </>

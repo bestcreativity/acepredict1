@@ -8,21 +8,41 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from "firebase/auth";
-import {
-  auth,
-  authPopupResolver,
-  deleteBookedTradeFromFirestore,
-  ensureUserProfileDoc,
-  googleProvider,
-  saveBookedTradeToFirestore,
-  subscribeUserBookedTrades,
-} from "./firebase";
+import type { User } from "firebase/auth";
+
+// Firebase is heavy (~190KB gzip) and only needed for optional cloud
+// sync, so it loads lazily after first paint instead of blocking startup.
+type FirebaseBundle = {
+  auth: import("firebase/auth").Auth;
+  authPopupResolver: typeof import("./firebase").authPopupResolver;
+  googleProvider: typeof import("./firebase").googleProvider;
+  deleteBookedTradeFromFirestore: typeof import("./firebase").deleteBookedTradeFromFirestore;
+  ensureUserProfileDoc: typeof import("./firebase").ensureUserProfileDoc;
+  saveBookedTradeToFirestore: typeof import("./firebase").saveBookedTradeToFirestore;
+  subscribeUserBookedTrades: typeof import("./firebase").subscribeUserBookedTrades;
+  onAuthStateChanged: typeof import("firebase/auth").onAuthStateChanged;
+  signInWithPopup: typeof import("firebase/auth").signInWithPopup;
+  signOut: typeof import("firebase/auth").signOut;
+};
+let firebasePromise: Promise<FirebaseBundle> | null = null;
+function loadFirebase(): Promise<FirebaseBundle> {
+  firebasePromise ??= Promise.all([
+    import("./firebase"),
+    import("firebase/auth"),
+  ]).then(([fb, authMod]) => ({
+    auth: fb.auth,
+    authPopupResolver: fb.authPopupResolver,
+    googleProvider: fb.googleProvider,
+    deleteBookedTradeFromFirestore: fb.deleteBookedTradeFromFirestore,
+    ensureUserProfileDoc: fb.ensureUserProfileDoc,
+    saveBookedTradeToFirestore: fb.saveBookedTradeToFirestore,
+    subscribeUserBookedTrades: fb.subscribeUserBookedTrades,
+    onAuthStateChanged: authMod.onAuthStateChanged,
+    signInWithPopup: authMod.signInWithPopup,
+    signOut: authMod.signOut,
+  }));
+  return firebasePromise;
+}
 import {
   deleteServerBookedHistory,
   fetchServerBookedHistory,
@@ -128,10 +148,15 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // 2. Listen to Firebase Auth readiness
+  // 2. Listen to Firebase Auth readiness (lazy-loaded after first paint)
   useEffect(() => {
-    const unsub = onAuthStateChanged(
-      auth,
+    let unsub: (() => void) | undefined;
+    let cancelled = false;
+    void loadFirebase()
+      .then(({ auth, onAuthStateChanged }) => {
+        if (cancelled) return;
+        unsub = onAuthStateChanged(
+          auth,
       (nextUser) => {
         setUser(nextUser);
         setAuthReady(true);
@@ -140,14 +165,21 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
           syncedUidRef.current = null;
         }
       },
-      () => {
-        // Keep local/server history working even if cloud auth cannot be reached
-        setAuthReady(true);
-        setCloudRecords([]);
-        syncedUidRef.current = null;
-      },
-    );
-    return unsub;
+          () => {
+            // Keep local/server history working even if cloud auth cannot be reached
+            setAuthReady(true);
+            setCloudRecords([]);
+            syncedUidRef.current = null;
+          },
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setAuthReady(true);
+      });
+    return () => {
+      cancelled = true;
+      unsub?.();
+    };
   }, []);
 
   // 3. Subscribe to Firestore when signed in & verified
@@ -155,9 +187,12 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
     if (!authReady || !user || !user.emailVerified) return;
 
     let cancelled = false;
+    let unsub: (() => void) | undefined;
     setCloudError(null);
 
-    const unsub = subscribeUserBookedTrades(
+    void loadFirebase().then((fb) => {
+      if (cancelled) return;
+      unsub = fb.subscribeUserBookedTrades(
       user.uid,
       (records) => {
         if (cancelled) return;
@@ -175,9 +210,9 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
           if (pendingUpload.length > 0) {
             void (async () => {
               try {
-                await ensureUserProfileDoc(user.uid);
+                await fb.ensureUserProfileDoc(user.uid);
                 for (const rec of pendingUpload) {
-                  await saveBookedTradeToFirestore(user.uid, rec);
+                  await fb.saveBookedTradeToFirestore(user.uid, rec);
                 }
               } catch (err) {
                 if (!cancelled) {
@@ -190,16 +225,17 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
           }
         }
       },
-      (err) => {
-        if (!cancelled) {
-          setCloudError(err.message);
-        }
-      },
-    );
+        (err) => {
+          if (!cancelled) {
+            setCloudError(err.message);
+          }
+        },
+      );
+    });
 
     return () => {
       cancelled = true;
-      unsub();
+      unsub?.();
     };
   }, [authReady, user]);
 
@@ -232,7 +268,8 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
 
       if (user && user.emailVerified) {
         try {
-          await saveBookedTradeToFirestore(user.uid, record);
+          const fb = await loadFirebase();
+          await fb.saveBookedTradeToFirestore(user.uid, record);
         } catch (err) {
           setCloudError(
             err instanceof Error ? err.message : "Could not save trade to cloud.",
@@ -263,7 +300,8 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
 
       if (user && user.emailVerified) {
         try {
-          await deleteBookedTradeFromFirestore(user.uid, id);
+          const fb = await loadFirebase();
+          await fb.deleteBookedTradeFromFirestore(user.uid, id);
         } catch (err) {
           setCloudError(
             err instanceof Error ? err.message : "Could not delete cloud record.",
@@ -278,9 +316,10 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
     setSyncingAuth(true);
     setCloudError(null);
     try {
-      const cred = await signInWithPopup(auth, googleProvider, authPopupResolver);
+      const fb = await loadFirebase();
+      const cred = await fb.signInWithPopup(fb.auth, fb.googleProvider, fb.authPopupResolver);
       if (cred.user?.uid) {
-        await ensureUserProfileDoc(cred.user.uid);
+        await fb.ensureUserProfileDoc(cred.user.uid);
       }
     } catch (err) {
       const code =
@@ -308,7 +347,8 @@ export function BookedHistoryProvider({ children }: { children: ReactNode }) {
   const signOutUser = useCallback(async () => {
     setSyncingAuth(true);
     try {
-      await signOut(auth);
+      const fb = await loadFirebase();
+      await fb.signOut(fb.auth);
     } finally {
       setSyncingAuth(false);
     }
