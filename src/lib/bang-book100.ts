@@ -736,9 +736,13 @@ function extractWaveMatchCandidates(
     void spotTrap;
     void htFtCode;
     const calMarketStat = cal?.byMarket[marketKey];
+    // Bangbet's engine systematically misprices draws/O3.5/BTTS vs its
+    // odds (deep analysis 2026-12-31, |z|>3.7); betPawa is well
+    // calibrated (|z|<1.2), so its residual is mostly noise.
+    const resCap = ctx?.provider === "pawa" ? 0.02 : 0.05;
     const marketRes =
       calMarketStat && calMarketStat.n >= 50
-        ? clamp(calMarketStat.residual, -0.04, 0.04)
+        ? clamp(calMarketStat.residual, -resCap, resCap)
         : 0;
 
     const isEmpiricallyBadTrap = TRAP_MARKET_KEYS.has(marketKey);
