@@ -8,6 +8,7 @@ import {
   writeDataAtomicSync,
 } from "./runtime-storage.ts";
 import { autoTrainCalibration } from "./auto-train.ts";
+import { runSelfAudit } from "./self-audit.ts";
 import type {
   BangMarketRef,
   ExtraMarketGroup,
@@ -2310,6 +2311,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
   }
 
   const { calibration: bookCalibration } = autoTrainCalibration("bang", uniqueSettled, extraCalLegs);
+    try { runSelfAudit("bang", uniqueSettled); } catch { /* background audit never blocks scans */ }
 
   // Build isolated Bangbet RNG Brain early so live wave auto-booking can leverage it
   const bangVirtualMatches: VirtualSettledMatch[] = [];
