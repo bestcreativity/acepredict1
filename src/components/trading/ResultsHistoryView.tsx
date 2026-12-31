@@ -2305,7 +2305,10 @@ export function ResultsHistoryView({
         </div>
       ) : showBook100Hist && hasBook100Hist ? (
         <div className="mt-4 space-y-3">
-          {resolvedScoreboard ? (
+          {/* Scoreboard tracking runs in the background; panel hidden to
+              keep the interface simple (2026-12-31). Data still computed
+              server-side and via resolvedScoreboard for future use. */}
+          {(false as boolean) && resolvedScoreboard ? (
             <Book100ScoreboardPanel scoreboard={resolvedScoreboard} />
           ) : null}
 

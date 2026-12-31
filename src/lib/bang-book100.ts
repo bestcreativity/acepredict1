@@ -573,7 +573,7 @@ export function buildBookCalibrationProfile(
 
   const byMarket: Partial<Record<BookCalMarketKey, BookCalibrationStat>> = {};
   for (const [k, acc] of marketAcc.entries()) {
-    byMarket[k] = toStat(acc, 250, PRIOR_MARKET_RESIDUALS[k] ?? 0);
+    byMarket[k] = toStat(acc, 100, PRIOR_MARKET_RESIDUALS[k] ?? 0);
   }
 
   const byLeague: Record<string, BookCalibrationStat> = {};
@@ -727,7 +727,8 @@ function extractWaveMatchCandidates(
     // live slips showed that made displayed win probability 2-4x reality at
     // high target odds. Now: Poisson probability anchored once toward
     // de-vigged fair odds, plus a single heavily-shrunk market-level
-    // calibration residual (capped at +/-2.5pp, only with >=50 observations).
+    // calibration residual (capped at +/-4pp, only with >=50 observations;
+    // walk-forward backtest: wider cap + less shrinkage raised win rates).
     // Call-site spot bonuses/traps (verifiedBonus, spotProbAdj, spotTrap)
     // are intentionally ignored until they are validated out-of-sample.
     void verifiedBonus;
@@ -737,7 +738,7 @@ function extractWaveMatchCandidates(
     const calMarketStat = cal?.byMarket[marketKey];
     const marketRes =
       calMarketStat && calMarketStat.n >= 50
-        ? clamp(calMarketStat.residual, -0.025, 0.025)
+        ? clamp(calMarketStat.residual, -0.04, 0.04)
         : 0;
 
     const isEmpiricallyBadTrap = TRAP_MARKET_KEYS.has(marketKey);
@@ -1790,7 +1791,7 @@ function solveBook10Over35Wave(
     // stacked on a probability that already contains those signals.
     const calStat = cal?.byMarket.over35;
     const marketRes =
-      calStat && calStat.n >= 50 ? clamp(calStat.residual, -0.025, 0.025) : 0;
+      calStat && calStat.n >= 50 ? clamp(calStat.residual, -0.04, 0.04) : 0;
     const pCal = clamp(anchoredProb + marketRes, 0.06, 0.85);
     const edge = pCal - imp;
     const score = Math.log(pCal) - 0.015;

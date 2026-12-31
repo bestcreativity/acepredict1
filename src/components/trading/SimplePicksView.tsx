@@ -14,7 +14,6 @@ import {
   type Book100Mode,
   type BookCalibrationProfile,
   type BookOddsTarget,
-  type SlipPlayRating,
   BOOK_ODDS_TARGETS,
 } from "@/lib/bang-book100";
 import {
@@ -949,11 +948,6 @@ export function SimplePicksView({
   const [bookingResult, setBookingResult] = useState<BangBookResponse | null>(null);
   const [pawaSlipResult, setPawaSlipResult] = useState<VirtualBookingResponse | null>(null);
   const [copiedBookCode, setCopiedBookCode] = useState(false);
-  const [lastSlipRating, setLastSlipRating] = useState<{
-    rating: SlipPlayRating;
-    winProbPct: number;
-    totalOdds: number;
-  } | null>(null);
   const [autoBookBusy, setAutoBookBusy] = useState(false);
   const [autoBookStatus, setAutoBookStatus] = useState<{
     enabled: boolean;
@@ -1422,11 +1416,6 @@ export function SimplePicksView({
         }
         setSelectedRoundId(plan.roundId);
         setSelectedLegs(nextLegs);
-        setLastSlipRating({
-          rating: plan.playRating ?? "weak",
-          winProbPct: plan.winProbPct,
-          totalOdds: plan.totalOdds,
-        });
 
         try {
           if (isPawaBooking) {
@@ -1522,11 +1511,6 @@ export function SimplePicksView({
         }
         setSelectedRoundId(plan.roundId);
         setSelectedLegs(nextLegs);
-        setLastSlipRating({
-          rating: plan.playRating ?? "weak",
-          winProbPct: plan.winProbPct,
-          totalOdds: plan.totalOdds,
-        });
 
         try {
           if (isPawaBooking) {
@@ -2690,29 +2674,6 @@ export function SimplePicksView({
 
         {enableBooking && (selectedLegsList.length > 0 || bookingResult || pawaSlipResult || bookingError) ? (
           <div className="mt-3.5 rounded-xl border border-[#0ECB81]/35 bg-[#0B0E11] p-3">
-            {lastSlipRating ? (
-              <div
-                className={`mb-2.5 rounded-lg border px-3 py-2 text-[12px] font-semibold ${
-                  lastSlipRating.rating === "strong"
-                    ? "border-[#0ECB81]/50 bg-[#0ECB81]/10 text-[#0ECB81]"
-                    : lastSlipRating.rating === "fair"
-                      ? "border-[#F0B90B]/50 bg-[#F0B90B]/10 text-[#F0B90B]"
-                      : "border-[#F6465D]/50 bg-[#F6465D]/10 text-[#F6465D]"
-                }`}
-              >
-                {lastSlipRating.rating === "strong"
-                  ? "Strong slip"
-                  : lastSlipRating.rating === "fair"
-                    ? "Fair slip"
-                    : "Weak slip — consider skipping"}{" "}
-                · win chance {lastSlipRating.winProbPct.toFixed(1)}% @
-                {lastSlipRating.totalOdds.toFixed(2)} (break-even{" "}
-                {(100 / lastSlipRating.totalOdds).toFixed(1)}%)
-                {lastSlipRating.rating === "weak"
-                  ? ". Backtest: weak slips lose about 22% ROI; strong/fair about 2%."
-                  : ""}
-              </div>
-            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded bg-[#0ECB81]/15 px-2 py-1 font-mono text-[11px] font-bold text-[#0ECB81]">

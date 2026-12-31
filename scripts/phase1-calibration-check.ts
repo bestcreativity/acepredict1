@@ -47,8 +47,10 @@ assert(calibrateSlipWinProbPct(0.5, 1, 2) === 50, "invalid odds falls back to ra
 function synthetic(n: number): SettledCalibrationMatchInput[] {
   return Array.from({ length: n }, (_, i) => ({
     leagueName: "Test League",
-    ftHome: 2,
-    ftAway: 0,
+    // Home wins 60% at fair ~47% so the residual is positive but does
+    // not saturate the cap at either sample size.
+    ftHome: i % 5 < 3 ? 2 : 0,
+    ftAway: i % 5 < 3 ? 0 : 2,
     htHome: 1,
     htAway: 0,
     estimateStartTime: 1_800_000_000_000 - i * 60_000,
