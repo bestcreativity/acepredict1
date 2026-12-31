@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-29T13:22:56.067Z",
+  "updatedAt": "2026-12-31T16:28:13.878Z",
   "checkpoints": [
     {
       "atIso": "2026-12-27T08:15:51.875Z",
@@ -161,6 +161,24 @@
       "fittedRho": -0.045,
       "drawGapPct": 0.29,
       "combinedLogLoss": 2.8355,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-31T16:26:45.997Z",
+      "matches": 10084,
+      "matchedOdds": 66,
+      "fittedRho": -0.04,
+      "drawGapPct": 0.02,
+      "combinedLogLoss": 2.8447,
+      "signalsFound": 1
+    },
+    {
+      "atIso": "2026-12-31T16:28:13.878Z",
+      "matches": 9292,
+      "matchedOdds": 132,
+      "fittedRho": -0.05,
+      "drawGapPct": 0.18,
+      "combinedLogLoss": 2.8581,
       "signalsFound": 1
     }
   ]

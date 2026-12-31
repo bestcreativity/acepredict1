@@ -38,6 +38,8 @@ import {
 import {
   buildBook100FromArchivedSettled,
   buildBook100WavePlan,
+  buildBook10Over35FromArchivedSettled,
+  buildBook10Over35WavePlan,
   buildBookCalibrationProfile,
   getBookTargetSolveOdds,
   gradeBook100Leg,
@@ -314,6 +316,7 @@ interface SavedBook100Round {
   startTimeIso: string;
   mode: Book100Mode;
   targetOdds: BookOddsTarget;
+  variant?: "over35";
   legs: BangBookSelectionInput[];
   totalOdds: number;
   winProbPct: number;
@@ -329,8 +332,9 @@ function makeBook100StoreKey(
   roundId: string,
   mode: Book100Mode = "low",
   targetOdds: BookOddsTarget = 100,
+  variant?: "over35",
 ): string {
-  return `${roundId}:${mode}:${targetOdds}`;
+  return `${roundId}:${mode}:${targetOdds}${variant === "over35" ? ":over35" : ""}`;
 }
 
 function loadBook100Store(): Map<string, SavedBook100Round> {
@@ -367,7 +371,9 @@ function loadBook100Store(): Map<string, SavedBook100Round> {
                         ? 2
                         : 1.5;
         }
-        map.set(makeBook100StoreKey(rec.roundId, rec.mode, rec.targetOdds), rec);
+        const variant = rec.variant === "over35" ? ("over35" as const) : undefined;
+        rec.variant = variant;
+        map.set(makeBook100StoreKey(rec.roundId, rec.mode, rec.targetOdds, variant), rec);
       }
     }
   } catch {
@@ -380,7 +386,7 @@ function saveBook100Store(map: Map<string, SavedBook100Round>): void {
   try {
     const trimmed = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
-      .slice(0, MAX_BOOK100_ROUNDS * 14);
+      .slice(0, MAX_BOOK100_ROUNDS * 15);
     map.clear();
     for (const r of trimmed) {
       if (!r.mode) r.mode = "low";
@@ -400,7 +406,9 @@ function saveBook100Store(map: Map<string, SavedBook100Round>): void {
                       ? 2
                       : 1.5;
       }
-      map.set(makeBook100StoreKey(r.roundId, r.mode, r.targetOdds), r);
+      const variant = r.variant === "over35" ? ("over35" as const) : undefined;
+      r.variant = variant;
+      map.set(makeBook100StoreKey(r.roundId, r.mode, r.targetOdds, variant), r);
     }
     writeDataAtomicSync(BOOK100_HISTORY_FILE, JSON.stringify(trimmed));
   } catch {
@@ -415,12 +423,18 @@ function findSavedBook100Round(
   roundStartMs: number,
   mode: Book100Mode = "low",
   targetOdds: BookOddsTarget = 100,
+  variant?: "over35",
 ): SavedBook100Round | null {
-  const direct = store.get(makeBook100StoreKey(roundId, mode, targetOdds));
+  const normVariant = variant === "over35" ? "over35" : undefined;
+  const direct = store.get(makeBook100StoreKey(roundId, mode, targetOdds, normVariant));
   if (direct) return direct;
-  if (targetOdds === 100) {
+  if (targetOdds === 100 && !normVariant) {
     const legacyDirect = store.get(`${roundId}:${mode}`) || store.get(roundId);
-    if (legacyDirect && (legacyDirect.mode === mode || (!legacyDirect.mode && mode === "low"))) {
+    if (
+      legacyDirect &&
+      legacyDirect.variant !== "over35" &&
+      (legacyDirect.mode === mode || (!legacyDirect.mode && mode === "low"))
+    ) {
       return legacyDirect;
     }
   }
@@ -428,6 +442,7 @@ function findSavedBook100Round(
   for (const rec of store.values()) {
     if ((rec.mode || "low") !== mode) continue;
     if ((rec.targetOdds ?? 100) !== targetOdds) continue;
+    if ((rec.variant === "over35" ? "over35" : undefined) !== normVariant) continue;
     let overlap = 0;
     for (const leg of rec.legs) {
       if (idSet.has(leg.matchId)) overlap += 1;
@@ -475,6 +490,7 @@ function gradeSavedBook100Round(
               : rec.totalOdds >= 5
                 ? 5
                 : 2),
+    ...(rec.variant === "over35" ? { variant: "over35" as const } : {}),
     totalOdds: rec.totalOdds,
     winProbPct: rec.winProbPct,
     wasBooked: Boolean(rec.wasBooked),
@@ -2442,6 +2458,61 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
         }
       }
     }
+    // Isolated Book 10 Over 3.5 wave tracking (max 3 legs, Over 3.5 only)
+    {
+      const existingO35 = findSavedBook100Round(
+        book100Store,
+        wRoundId,
+        waveMatches.map((m) => m.id),
+        waveStartMs,
+        "big",
+        10,
+        "over35",
+      );
+      if (!existingO35?.wasBooked) {
+        const o35Key = makeBook100StoreKey(existingO35?.roundId ?? wRoundId, "big", 10, "over35");
+        const prevMatchCountO35 = solvedWaveMatchCounts.get(o35Key) ?? 0;
+        if (
+          !existingO35 ||
+          (waveStartMs > nowMs + 15_000 &&
+            (existingO35.algoVersion !== BOOK_ALGO_VERSION ||
+              waveMatches.length > prevMatchCountO35))
+        ) {
+          const planO35 = buildBook10Over35WavePlan(waveMatches, {
+            provider: "bang",
+            minOdds: 10,
+            maxLegs: 3,
+            calibration: bookCalibration,
+            rngBrain,
+          });
+          solvedWaveMatchCounts.set(o35Key, waveMatches.length);
+          if (planO35 && planO35.legs.length > 0 && planO35.legs.length <= 3 && planO35.totalOdds >= 10) {
+            const targetKeyO35 = existingO35?.roundId ?? planO35.roundId;
+            const resolvedO35Key = makeBook100StoreKey(targetKeyO35, "big", 10, "over35");
+            solvedWaveMatchCounts.set(resolvedO35Key, waveMatches.length);
+            book100Store.set(resolvedO35Key, {
+              roundId: targetKeyO35,
+              roundName: planO35.roundName,
+              startTimeMs: waveStartMs || Date.parse(planO35.startTimeIso) || nowMs,
+              startTimeIso: planO35.startTimeIso,
+              mode: "big",
+              targetOdds: 10,
+              variant: "over35",
+              legs: planO35.legs,
+              totalOdds: planO35.totalOdds,
+              winProbPct: planO35.winProbPct,
+              wasBooked: false,
+              bookingCode: null,
+              shareUrl: null,
+              source: "live",
+              updatedAtMs: nowMs,
+              algoVersion: BOOK_ALGO_VERSION,
+            });
+            book100Dirty = true;
+          }
+        }
+      }
+    }
   }
 
   // Keep pending map bounded and persisted across restarts
@@ -2658,11 +2729,70 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
         }
       }
     }
+    // Isolated Book 10 Over 3.5 settled reconstruction & grading
+    {
+      let savedO35 = findSavedBook100Round(
+        book100Store,
+        sRoundId,
+        sItems.map((x) => x.eventId),
+        rStartMs,
+        "big",
+        10,
+        "over35",
+      );
+      if (
+        (!savedO35 ||
+          (!savedO35.wasBooked &&
+            savedO35.source === "archived" &&
+            savedO35.algoVersion !== BOOK_ALGO_VERSION)) &&
+        sItems.length >= 2
+      ) {
+        const reconstructedO35 = buildBook10Over35FromArchivedSettled(
+          sRoundId,
+          rName,
+          rIso,
+          sItems,
+          { provider: "bang", minOdds: 10, maxLegs: 3, calibration: bookCalibration, rngBrain },
+        );
+        if (
+          reconstructedO35 &&
+          reconstructedO35.legs.length > 0 &&
+          reconstructedO35.legs.length <= 3 &&
+          reconstructedO35.totalOdds >= 10
+        ) {
+          savedO35 = {
+            roundId: sRoundId,
+            roundName: rName,
+            startTimeMs: rStartMs,
+            startTimeIso: rIso,
+            mode: "big",
+            targetOdds: 10,
+            variant: "over35",
+            legs: reconstructedO35.legs,
+            totalOdds: reconstructedO35.totalOdds,
+            winProbPct: reconstructedO35.winProbPct,
+            wasBooked: false,
+            bookingCode: null,
+            shareUrl: null,
+            source: "archived",
+            updatedAtMs: nowMs,
+            algoVersion: BOOK_ALGO_VERSION,
+          };
+          book100Store.set(makeBook100StoreKey(sRoundId, "big", 10, "over35"), savedO35);
+          book100Dirty = true;
+        }
+      }
+      if (savedO35) {
+        book100Rounds.push(
+          gradeSavedBook100Round(savedO35, settledById, sRoundId, rName, rIso),
+        );
+      }
+    }
   }
   book100Rounds.sort(
     (a, b) => (Date.parse(b.startTimeIso) || 0) - (Date.parse(a.startTimeIso) || 0),
   );
-  if (book100Dirty || book100Store.size > MAX_BOOK100_ROUNDS * 14) {
+  if (book100Dirty || book100Store.size > MAX_BOOK100_ROUNDS * 15) {
     saveBook100Store(book100Store);
   }
 
@@ -2834,6 +2964,7 @@ export async function bookBangSelections(
     winProbPct?: number;
     mode?: Book100Mode;
     targetOdds?: BookOddsTarget;
+    variant?: "over35";
   },
 ): Promise<BangBookResult> {
   if (!Array.isArray(rawLegs) || rawLegs.length === 0) {
@@ -3060,6 +3191,7 @@ export async function bookBangSelections(
                 : totalOdds >= 2
                   ? 2
                   : 1.5);
+    const bookedVariant = book100Meta?.variant === "over35" ? ("over35" as const) : undefined;
     const legByMatch = new Map(legs.map((l) => [l.matchId, l]));
     const existingBook100 = findSavedBook100Round(
       book100Store,
@@ -3068,15 +3200,17 @@ export async function bookBangSelections(
       firstMs,
       bookedMode,
       bookedTarget,
+      bookedVariant,
     );
     const targetKey = existingBook100?.roundId || derivedRoundId;
-    book100Store.set(makeBook100StoreKey(targetKey, bookedMode, bookedTarget), {
+    book100Store.set(makeBook100StoreKey(targetKey, bookedMode, bookedTarget, bookedVariant), {
       roundId: targetKey,
       roundName: existingBook100?.roundName || derivedRoundName,
       startTimeMs: existingBook100?.startTimeMs || firstMs,
       startTimeIso: existingBook100?.startTimeIso || derivedIso,
       mode: bookedMode,
       targetOdds: bookedTarget,
+      ...(bookedVariant ? { variant: bookedVariant } : {}),
       legs: items.map((it, idx) => {
         const orig = legByMatch.get(it.eventId);
         return {

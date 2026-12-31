@@ -2238,6 +2238,7 @@ export async function bookVirtualDeskPicks(payload: {
     winProbPct: number;
     mode: import("./bang-book100").Book100Mode;
     targetOdds: import("./bang-book100").BookOddsTarget;
+    variant?: "over35";
     legs?: import("./bang-api").BangBookSelectionInput[];
     totalOdds?: number;
   };

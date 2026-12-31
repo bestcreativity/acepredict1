@@ -21,6 +21,7 @@ import type { BangBookSelectionInput } from "../src/lib/bang-api.ts";
 import {
   BOOK_ODDS_TARGETS,
   buildBook100FromArchivedSettled,
+  buildBook10Over35FromArchivedSettled,
   buildBookCalibrationProfile,
   getBookTargetSolveOdds,
   gradeBook100Leg,
@@ -7371,6 +7372,7 @@ interface SavedPawaBook100Round {
   startTimeIso: string;
   mode: Book100Mode;
   targetOdds: BookOddsTarget;
+  variant?: "over35";
   legs: BangBookSelectionInput[];
   totalOdds: number;
   winProbPct: number;
@@ -7389,7 +7391,7 @@ interface PawaBackfillActiveMd {
   rIso: string;
   targetSource: SavedPawaBook100Round["source"];
   archivedItems: ArchivedSettledMatchInput[];
-  tasks: Array<{ target: BookOddsTarget; mode: Book100Mode }>;
+  tasks: Array<{ target: BookOddsTarget; mode: Book100Mode; variant?: "over35" }>;
 }
 
 let pawaBook100Memory: Map<string, SavedPawaBook100Round> | null = null;
@@ -7405,8 +7407,13 @@ let pawaBackfillState: {
   mdsDoneSinceSave: number;
 } | null = null;
 
-function makePawaBook100Key(roundId: string, mode: Book100Mode, target: BookOddsTarget): string {
-  return `${roundId}::${mode}::${target}`;
+function makePawaBook100Key(
+  roundId: string,
+  mode: Book100Mode,
+  target: BookOddsTarget,
+  variant?: "over35",
+): string {
+  return `${roundId}::${mode}::${target}${variant === "over35" ? "::over35" : ""}`;
 }
 
 function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
@@ -7431,9 +7438,16 @@ function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
           r.targetOdds === 100
             ? r.targetOdds
             : 100;
+        const variant = r.variant === "over35" ? ("over35" as const) : undefined;
         const source: SavedPawaBook100Round["source"] =
           r.source === "booked" ? "booked" : r.source === "model" ? "model" : "archived";
-        map.set(makePawaBook100Key(r.roundId, mode, target), { ...r, mode, targetOdds: target, source });
+        map.set(makePawaBook100Key(r.roundId, mode, target, variant), {
+          ...r,
+          mode,
+          targetOdds: target,
+          variant,
+          source,
+        });
       }
     }
   } catch {
@@ -7447,7 +7461,7 @@ function savePawaBook100Store(map: Map<string, SavedPawaBook100Round>): void {
   try {
     const sorted = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
-      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 14);
+      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 15);
     writeFileAtomicSync(
       PAWA_BOOK100_FILE,
       JSON.stringify({ updatedAt: new Date().toISOString(), rounds: sorted }),
@@ -7504,6 +7518,7 @@ function gradePawaBook100StoreItems(
       startTimeIso: rec.startTimeIso,
       mode: rec.mode,
       targetOdds: rec.targetOdds,
+      ...(rec.variant === "over35" ? { variant: "over35" as const } : {}),
       totalOdds: rec.totalOdds,
       winProbPct: rec.winProbPct,
       wasBooked: Boolean(rec.wasBooked),
@@ -7568,7 +7583,7 @@ function preparePawaBook100Matchday(
 
   const rIso = startTs > 0 ? new Date(startTs).toISOString() : archivedItems[0].capturedAtIso;
   const targetSource: SavedPawaBook100Round["source"] = useArchived ? "archived" : "model";
-  const tasks: Array<{ target: BookOddsTarget; mode: Book100Mode }> = [];
+  const tasks: Array<{ target: BookOddsTarget; mode: Book100Mode; variant?: "over35" }> = [];
   for (const target of BOOK_ODDS_TARGETS) {
     for (const mode of PAWA_BOOK100_MODES) {
       const existing = store.get(makePawaBook100Key(mdKey, mode, target));
@@ -7580,6 +7595,18 @@ function preparePawaBook100Matchday(
       tasks.push({ target, mode });
     }
   }
+  // Isolated Book 10 Over 3.5 variant task
+  {
+    const existingO35 = store.get(makePawaBook100Key(mdKey, "big", 10, "over35"));
+    const skipO35 =
+      existingO35 &&
+      (existingO35.wasBooked ||
+        (existingO35.source === "archived" && existingO35.algoVersion === PAWA_BOOK_ALGO_VERSION) ||
+        (existingO35.source === "model" && !useArchived && existingO35.algoVersion === PAWA_BOOK_ALGO_VERSION));
+    if (!skipO35) {
+      tasks.push({ target: 10, mode: "big", variant: "over35" });
+    }
+  }
   if (tasks.length === 0) return null;
   return { key: mdKey, roundName, startTs, rIso, targetSource, archivedItems, tasks };
 }
@@ -7587,27 +7614,46 @@ function preparePawaBook100Matchday(
 function solvePawaBook100SingleTask(
   store: Map<string, SavedPawaBook100Round>,
   prep: PawaBackfillActiveMd,
-  task: { target: BookOddsTarget; mode: Book100Mode },
+  task: { target: BookOddsTarget; mode: Book100Mode; variant?: "over35" },
   bookCalibration: BookCalibrationProfile,
   rngBrain: VirtualRngBrain | undefined,
   nowMs: number,
 ): boolean {
-  const key = makePawaBook100Key(prep.key, task.mode, task.target);
-  const reconstructed = buildBook100FromArchivedSettled(
-    prep.key,
-    prep.roundName,
-    prep.rIso,
-    prep.archivedItems,
-    {
-      provider: "pawa",
-      mode: task.mode,
-      targetOdds: getBookTargetSolveOdds(task.target),
-      minOdds: task.target,
-      calibration: bookCalibration,
-      rngBrain,
-    },
-  );
-  if (reconstructed && reconstructed.totalOdds >= task.target) {
+  const key = makePawaBook100Key(prep.key, task.mode, task.target, task.variant);
+  const reconstructed =
+    task.variant === "over35"
+      ? buildBook10Over35FromArchivedSettled(
+          prep.key,
+          prep.roundName,
+          prep.rIso,
+          prep.archivedItems,
+          {
+            provider: "pawa",
+            minOdds: 10,
+            maxLegs: 3,
+            calibration: bookCalibration,
+            rngBrain,
+          },
+        )
+      : buildBook100FromArchivedSettled(
+          prep.key,
+          prep.roundName,
+          prep.rIso,
+          prep.archivedItems,
+          {
+            provider: "pawa",
+            mode: task.mode,
+            targetOdds: getBookTargetSolveOdds(task.target),
+            minOdds: task.target,
+            calibration: bookCalibration,
+            rngBrain,
+          },
+        );
+  if (
+    reconstructed &&
+    reconstructed.totalOdds >= task.target &&
+    (task.variant !== "over35" || (reconstructed.legs.length > 0 && reconstructed.legs.length <= 3))
+  ) {
     store.set(key, {
       roundId: prep.key,
       roundName: prep.roundName,
@@ -7615,6 +7661,7 @@ function solvePawaBook100SingleTask(
       startTimeIso: prep.rIso,
       mode: task.mode,
       targetOdds: task.target,
+      ...(task.variant === "over35" ? { variant: "over35" as const } : {}),
       legs: reconstructed.legs,
       totalOdds: reconstructed.totalOdds,
       winProbPct: reconstructed.winProbPct,
@@ -7812,6 +7859,17 @@ function buildPawaBook100History(
       }
       if (needsBuild) break;
     }
+    if (!needsBuild) {
+      const savedO35 = store.get(makePawaBook100Key(md.key, "big", 10, "over35"));
+      if (
+        !savedO35 ||
+        (!savedO35.wasBooked &&
+          ((savedO35.source === "model" && hasArchivedOdds) ||
+            savedO35.algoVersion !== PAWA_BOOK_ALGO_VERSION))
+      ) {
+        needsBuild = true;
+      }
+    }
     if (needsBuild) {
       missingQueue.push({
         key: md.key,
@@ -7882,6 +7940,7 @@ export async function bookVirtualSelections(params: {
     winProbPct: number;
     mode: Book100Mode;
     targetOdds: BookOddsTarget;
+    variant?: "over35";
     legs?: BangBookSelectionInput[];
     totalOdds?: number;
   };
@@ -8083,7 +8142,8 @@ export async function bookVirtualSelections(params: {
   const metaLegs = meta && Array.isArray(meta.legs) ? meta.legs : [];
   if (meta?.roundId && metaLegs.length > 0) {
     const store = loadPawaBook100Store();
-    const key = makePawaBook100Key(meta.roundId, meta.mode, meta.targetOdds);
+    const bookedVariant = meta.variant === "over35" ? ("over35" as const) : undefined;
+    const key = makePawaBook100Key(meta.roundId, meta.mode, meta.targetOdds, bookedVariant);
     const startMs = Date.parse(meta.startTimeIso) || nowMs;
     store.set(key, {
       roundId: meta.roundId,
@@ -8092,6 +8152,7 @@ export async function bookVirtualSelections(params: {
       startTimeIso: meta.startTimeIso || nowIso,
       mode: meta.mode,
       targetOdds: meta.targetOdds,
+      ...(bookedVariant ? { variant: bookedVariant } : {}),
       legs: metaLegs,
       totalOdds: totalOddsNum > 0 ? Math.round(totalOddsNum * 100) / 100 : (meta.totalOdds ?? 1),
       winProbPct: meta.winProbPct,
@@ -8110,6 +8171,7 @@ export async function bookVirtualSelections(params: {
         startTimeIso: meta.startTimeIso || nowIso,
         mode: meta.mode,
         targetOdds: meta.targetOdds,
+        ...(bookedVariant ? { variant: bookedVariant } : {}),
         totalOdds: totalOddsNum > 0 ? Math.round(totalOddsNum * 100) / 100 : (meta.totalOdds ?? 1),
         winProbPct: meta.winProbPct,
         wasBooked: true,
@@ -8133,7 +8195,8 @@ export async function bookVirtualSelections(params: {
               !(
                 r.roundId === nextRoundItem.roundId &&
                 (r.mode || "low") === nextRoundItem.mode &&
-                r.targetOdds === nextRoundItem.targetOdds
+                r.targetOdds === nextRoundItem.targetOdds &&
+                (r.variant === "over35" ? "over35" : undefined) === bookedVariant
               ),
           ),
         ],

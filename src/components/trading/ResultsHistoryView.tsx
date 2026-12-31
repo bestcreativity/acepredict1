@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Clock, Dices, History, Ticket } from "lucide-react";
 import { RngBrainPanel } from "@/components/trading/RngBrainPanel";
 import {
@@ -623,10 +623,12 @@ export function ResultsHistoryView({
   const [showBook100Hist, setShowBook100Hist] = useState(false);
   const [book100ViewMode, setBook100ViewMode] = useState<Book100Mode>("low");
   const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(100);
+  const [bookHistO35, setBookHistO35] = useState(false);
   const [bookHistCollapseOpen, setBookHistCollapseOpen] = useState(false);
   const [lastSeasonOpen, setLastSeasonOpen] = useState(false);
   const [lastSeasonMode, setLastSeasonMode] = useState<Book100Mode>("low");
   const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(100);
+  const [lastSeasonO35, setLastSeasonO35] = useState(false);
   const [lastSeasonSelectedMd, setLastSeasonSelectedMd] = useState<string>("");
   const [extraHistMarket, setExtraHistMarket] = useState<
     | "correct_score"
@@ -823,6 +825,7 @@ export function ResultsHistoryView({
       100: { count: 0, won: 0, lost: 0, booked: 0 },
     };
     for (const r of alignedBook100Rounds) {
+      if (r.variant === "over35") continue;
       if ((r.mode || "low") !== book100ViewMode) continue;
       const t = resolveRoundTarget(r);
       const bucket = out[t];
@@ -834,13 +837,34 @@ export function ResultsHistoryView({
     return out;
   }, [alignedBook100Rounds, book100ViewMode]);
 
+  const bookStatsO35 = useMemo(() => {
+    let count = 0;
+    let won = 0;
+    let lost = 0;
+    let booked = 0;
+    for (const r of alignedBook100Rounds) {
+      if (r.variant !== "over35" || resolveRoundTarget(r) !== 10) continue;
+      count += 1;
+      if (r.status === "won") won += 1;
+      else if (r.status === "lost") lost += 1;
+      if (r.wasBooked) booked += 1;
+    }
+    return { count, won, lost, booked };
+  }, [alignedBook100Rounds]);
+
   const filteredBook100Rounds = useMemo(() => {
+    if (bookHistO35) {
+      return alignedBook100Rounds.filter(
+        (r) => r.variant === "over35" && resolveRoundTarget(r) === 10,
+      );
+    }
     return alignedBook100Rounds.filter(
       (r) =>
+        r.variant !== "over35" &&
         (r.mode || "low") === book100ViewMode &&
         resolveRoundTarget(r) === bookTargetView,
     );
-  }, [alignedBook100Rounds, book100ViewMode, bookTargetView]);
+  }, [alignedBook100Rounds, book100ViewMode, bookTargetView, bookHistO35]);
 
   const book100ByRoundId = useMemo(() => {
     const map = new Map<string, Book100RoundHistoryItem>();
@@ -861,7 +885,13 @@ export function ResultsHistoryView({
     if (activeBook100Round) return;
     const firstTracked =
       filteredBook100Rounds.find((r) => matchdayKeySet.has(r.roundId)) ??
-      alignedBook100Rounds.find((r) => (r.mode || "low") === book100ViewMode && matchdayKeySet.has(r.roundId));
+      alignedBook100Rounds.find(
+        (r) =>
+          (bookHistO35
+            ? r.variant === "over35" && resolveRoundTarget(r) === 10
+            : r.variant !== "over35" && (r.mode || "low") === book100ViewMode) &&
+          matchdayKeySet.has(r.roundId),
+      );
     if (!firstTracked || firstTracked.roundId === activeMatchdayKey) return;
     setSelectedMatchday(firstTracked.roundId);
     onSelectMatchday?.(firstTracked.roundId);
@@ -871,6 +901,7 @@ export function ResultsHistoryView({
     filteredBook100Rounds,
     alignedBook100Rounds,
     book100ViewMode,
+    bookHistO35,
     matchdayKeySet,
     activeMatchdayKey,
     onSelectMatchday,
@@ -1026,7 +1057,18 @@ export function ResultsHistoryView({
       1.5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
     };
 
+    const statsO35 = { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 };
     for (const r of seasonRounds) {
+      if (r.variant === "over35") {
+        if (resolveRoundTarget(r) === 10) {
+          statsO35.count += 1;
+          if (r.status === "won") statsO35.won += 1;
+          else if (r.status === "lost") statsO35.lost += 1;
+          statsO35.totalLegs += r.settledLegsCount;
+          statsO35.hitLegs += r.hitsCount;
+        }
+        continue;
+      }
       if ((r.mode || "low") !== lastSeasonMode) continue;
       const t = resolveRoundTarget(r);
       const b = statsByTarget[t];
@@ -1039,8 +1081,13 @@ export function ResultsHistoryView({
 
     const activeRoundsByMd = new Map<string, Book100RoundHistoryItem>();
     for (const r of seasonRounds) {
-      if ((r.mode || "low") !== lastSeasonMode) continue;
-      if (resolveRoundTarget(r) !== lastSeasonTarget) continue;
+      if (lastSeasonO35) {
+        if (r.variant !== "over35" || resolveRoundTarget(r) !== 10) continue;
+      } else {
+        if (r.variant === "over35") continue;
+        if ((r.mode || "low") !== lastSeasonMode) continue;
+        if (resolveRoundTarget(r) !== lastSeasonTarget) continue;
+      }
       activeRoundsByMd.set(r.roundId, r);
     }
 
@@ -1050,12 +1097,15 @@ export function ResultsHistoryView({
       catalog,
       seasonRounds,
       statsByTarget,
+      statsO35,
       activeRoundsByMd,
     };
-  }, [isRemoteCatalog, matchdayCatalog, lastSeasonMatchdays, book100Rounds, lastSeasonMode, lastSeasonTarget, matchdayOptions, matches]);
+  }, [isRemoteCatalog, matchdayCatalog, lastSeasonMatchdays, book100Rounds, lastSeasonMode, lastSeasonTarget, lastSeasonO35, matchdayOptions, matches]);
 
   const hasLastSeason = lastSeasonInfo.catalog.length > 0;
-  const activeLastSeasonStats = lastSeasonInfo.statsByTarget[lastSeasonTarget];
+  const activeLastSeasonStats = lastSeasonO35
+    ? lastSeasonInfo.statsO35
+    : lastSeasonInfo.statsByTarget[lastSeasonTarget];
   const activeLastSeasonSlip = lastSeasonSelectedMd
     ? lastSeasonInfo.activeRoundsByMd.get(lastSeasonSelectedMd) ?? null
     : null;
@@ -1431,7 +1481,12 @@ export function ResultsHistoryView({
                     }`}
                   >
                     <Ticket className="size-3.5" />
-                    <span>Book {formatBookTargetLabel(bookTargetView)}</span>
+                    <span className="inline-flex flex-col items-start leading-none">
+                      <span>{bookHistO35 ? "Book 10" : `Book ${formatBookTargetLabel(bookTargetView)}`}</span>
+                      {bookHistO35 ? (
+                        <span className="text-[8px] font-medium tracking-wide opacity-80">over 3.5</span>
+                      ) : null}
+                    </span>
                     <span className="font-mono text-[10px] opacity-80">
                       ({filteredBook100Rounds.length})
                     </span>
@@ -1762,7 +1817,7 @@ export function ResultsHistoryView({
                                 }`}
                               >
                                 {b100.status === "won"
-                                  ? `${formatBookTargetLabel(bookTargetView)}x WIN`
+                                  ? `${bookHistO35 ? "10" : formatBookTargetLabel(bookTargetView)}x WIN`
                                   : b100.status === "lost"
                                     ? `${b100.hitsCount}/${b100.totalLegsCount}`
                                     : `${b100.totalLegsCount}L`}
@@ -1785,7 +1840,7 @@ export function ResultsHistoryView({
                                 }`}
                               >
                                 {b100.status === "won"
-                                  ? `${formatBookTargetLabel(bookTargetView)}x WIN`
+                                  ? `${bookHistO35 ? "10" : formatBookTargetLabel(bookTargetView)}x WIN`
                                   : b100.status === "lost"
                                     ? `${b100.hitsCount}/${b100.totalLegsCount}`
                                     : `${b100.totalLegsCount}L`}
@@ -1807,25 +1862,37 @@ export function ResultsHistoryView({
             <div className="flex flex-wrap items-center gap-2">
               <Ticket className="size-3.5 text-[#0ECB81]" />
               <span className="text-xs font-bold text-[#EAECEF]">
-                Book {formatBookTargetLabel(bookTargetView)} Multipliers
+                {bookHistO35 ? "Book 10" : `Book ${formatBookTargetLabel(bookTargetView)}`} Multipliers
+                {bookHistO35 ? (
+                  <span className="ml-1 text-[9px] font-medium text-[#F0B90B]">over 3.5</span>
+                ) : null}
               </span>
-              <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                  book100ViewMode === "big"
-                    ? "bg-[#F0B90B]/15 text-[#F0B90B]"
-                    : "bg-[#0ECB81]/15 text-[#0ECB81]"
-                }`}
-              >
-                {book100ViewMode === "big" ? "Big Odd" : "Low Odd"}
-              </span>
+              {bookHistO35 ? (
+                <span className="rounded bg-[#F0B90B]/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#F0B90B]">
+                  Max 3 Legs
+                </span>
+              ) : (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    book100ViewMode === "big"
+                      ? "bg-[#F0B90B]/15 text-[#F0B90B]"
+                      : "bg-[#0ECB81]/15 text-[#0ECB81]"
+                  }`}
+                >
+                  {book100ViewMode === "big" ? "Big Odd" : "Low Odd"}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
                 <button
                   type="button"
-                  onClick={() => setBook100ViewMode("low")}
+                  onClick={() => {
+                    setBookHistO35(false);
+                    setBook100ViewMode("low");
+                  }}
                   className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    book100ViewMode === "low"
+                    !bookHistO35 && book100ViewMode === "low"
                       ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
                       : "text-[#848E9C] hover:text-[#EAECEF]"
                   }`}
@@ -1834,9 +1901,12 @@ export function ResultsHistoryView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setBook100ViewMode("big")}
+                  onClick={() => {
+                    setBookHistO35(false);
+                    setBook100ViewMode("big");
+                  }}
                   className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    book100ViewMode === "big"
+                    !bookHistO35 && book100ViewMode === "big"
                       ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
                       : "text-[#848E9C] hover:text-[#EAECEF]"
                   }`}
@@ -1853,40 +1923,79 @@ export function ResultsHistoryView({
               </button>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
             {BOOK_ODDS_TARGETS.map((tgt) => {
               const st = bookStatsByTarget[tgt];
-              const active = showBook100Hist && bookTargetView === tgt;
+              const active = showBook100Hist && !bookHistO35 && bookTargetView === tgt;
               const settled = st.won + st.lost;
               const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
               return (
-                <button
-                  key={tgt}
-                  type="button"
-                  onClick={() => {
-                    setBookTargetView(tgt);
-                    setShowRngBrain(false);
-                    setShowExtraHist(false);
-                    setShowBook100Hist(true);
-                    setBookHistCollapseOpen(false);
-                  }}
-                  className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                    active
-                      ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
-                      : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-[#0ECB81]">Book {formatBookTargetLabel(tgt)}</span>
-                    <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
-                      {st.won}/{settled}
+                <Fragment key={tgt}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookHistO35(false);
+                      setBookTargetView(tgt);
+                      setShowRngBrain(false);
+                      setShowExtraHist(false);
+                      setShowBook100Hist(true);
+                      setBookHistCollapseOpen(false);
+                    }}
+                    className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
+                        : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-[#0ECB81]">Book {formatBookTargetLabel(tgt)}</span>
+                      <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
+                        {st.won}/{settled}
+                      </span>
+                    </div>
+                    <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                      {winPct}% · {st.count > settled ? `${settled}s/${st.count}r` : `${st.count}r`}
+                      {st.booked > 0 ? ` · ${st.booked}b` : ""}
                     </span>
-                  </div>
-                  <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                    {winPct}% · {st.count > settled ? `${settled}s/${st.count}r` : `${st.count}r`}
-                    {st.booked > 0 ? ` · ${st.booked}b` : ""}
-                  </span>
-                </button>
+                  </button>
+                  {tgt === 10 ? (() => {
+                    const oSettled = bookStatsO35.won + bookStatsO35.lost;
+                    const oPct = oSettled > 0 ? ((bookStatsO35.won / oSettled) * 100).toFixed(1) : "0.0";
+                    const oActive = showBook100Hist && bookHistO35;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBookHistO35(true);
+                          setBookTargetView(10);
+                          setShowRngBrain(false);
+                          setShowExtraHist(false);
+                          setShowBook100Hist(true);
+                          setBookHistCollapseOpen(false);
+                        }}
+                        className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          oActive
+                            ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
+                            : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="flex flex-col leading-none">
+                            <span className="text-xs font-bold text-[#F0B90B]">Book 10</span>
+                            <span className="mt-0.5 text-[9px] font-medium tracking-wide opacity-80">over 3.5</span>
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
+                            {bookStatsO35.won}/{oSettled}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                          {oPct}% · {bookStatsO35.count > oSettled ? `${oSettled}s/${bookStatsO35.count}r` : `${bookStatsO35.count}r`}
+                          {bookStatsO35.booked > 0 ? ` · ${bookStatsO35.booked}b` : ""}
+                        </span>
+                      </button>
+                    );
+                  })() : null}
+                </Fragment>
               );
             })}
           </div>
@@ -1909,9 +2018,12 @@ export function ResultsHistoryView({
               <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
                 <button
                   type="button"
-                  onClick={() => setLastSeasonMode("low")}
+                  onClick={() => {
+                    setLastSeasonO35(false);
+                    setLastSeasonMode("low");
+                  }}
                   className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    lastSeasonMode === "low"
+                    !lastSeasonO35 && lastSeasonMode === "low"
                       ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
                       : "text-[#848E9C] hover:text-[#EAECEF]"
                   }`}
@@ -1920,9 +2032,12 @@ export function ResultsHistoryView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLastSeasonMode("big")}
+                  onClick={() => {
+                    setLastSeasonO35(false);
+                    setLastSeasonMode("big");
+                  }}
                   className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    lastSeasonMode === "big"
+                    !lastSeasonO35 && lastSeasonMode === "big"
                       ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
                       : "text-[#848E9C] hover:text-[#EAECEF]"
                   }`}
@@ -1940,38 +2055,73 @@ export function ResultsHistoryView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
             {lastSeasonTargetsOrdered.map((tgt) => {
               const st = lastSeasonInfo.statsByTarget[tgt];
               const settled = st.won + st.lost;
               const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
-              const active = lastSeasonTarget === tgt;
+              const active = !lastSeasonO35 && lastSeasonTarget === tgt;
               return (
-                <button
-                  key={tgt}
-                  type="button"
-                  onClick={() => {
-                    setLastSeasonTarget(tgt);
-                    setLastSeasonSelectedMd("");
-                  }}
-                  className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                    active
-                      ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
-                      : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span className="text-xs font-bold text-[#F0B90B]">
-                      {formatBookTargetLabel(tgt)}
+                <Fragment key={tgt}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastSeasonO35(false);
+                      setLastSeasonTarget(tgt);
+                      setLastSeasonSelectedMd("");
+                    }}
+                    className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
+                        : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-[#F0B90B]">
+                        {formatBookTargetLabel(tgt)}
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
+                        {st.won}/{settled}
+                      </span>
+                    </div>
+                    <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                      {winPct}% · {st.count}r
                     </span>
-                    <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
-                      {st.won}/{settled}
-                    </span>
-                  </div>
-                  <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                    {winPct}% · {st.count}r
-                  </span>
-                </button>
+                  </button>
+                  {tgt === 10 ? (() => {
+                    const oSt = lastSeasonInfo.statsO35;
+                    const oSettled = oSt.won + oSt.lost;
+                    const oPct = oSettled > 0 ? ((oSt.won / oSettled) * 100).toFixed(1) : "0.0";
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLastSeasonO35(true);
+                          setLastSeasonTarget(10);
+                          setLastSeasonSelectedMd("");
+                        }}
+                        className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          lastSeasonO35
+                            ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
+                            : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="flex flex-col leading-none">
+                            <span className="text-xs font-bold text-[#0ECB81]">10</span>
+                            <span className="mt-0.5 text-[9px] font-medium tracking-wide opacity-80">over 3.5</span>
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
+                            {oSt.won}/{oSettled}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                          {oPct}% · {oSt.count}r
+                        </span>
+                      </button>
+                    );
+                  })() : null}
+                </Fragment>
               );
             })}
           </div>
@@ -1979,7 +2129,7 @@ export function ResultsHistoryView({
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
               <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                {formatBookTargetLabel(lastSeasonTarget)} Slips Won
+                {lastSeasonO35 ? "10 (over 3.5)" : formatBookTargetLabel(lastSeasonTarget)} Slips Won
               </div>
               <div className="font-mono text-sm font-bold text-[#0ECB81]">
                 {activeLastSeasonStats.won}{" "}
@@ -2142,7 +2292,9 @@ export function ResultsHistoryView({
               <div className="font-mono text-sm font-bold text-[#EAECEF]">{book100SummaryStats.roundsCount}</div>
             </div>
             <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">{formatBookTargetLabel(bookTargetView)}+ Slips Won</div>
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                {bookHistO35 ? "10 (over 3.5)" : `${formatBookTargetLabel(bookTargetView)}+`} Slips Won
+              </div>
               <div className="font-mono text-sm font-bold text-[#0ECB81]">
                 {book100SummaryStats.won} <span className="text-[11px] font-normal text-[#848E9C]">/ {book100SummaryStats.won + book100SummaryStats.lost}</span>
               </div>
@@ -2171,12 +2323,16 @@ export function ResultsHistoryView({
                     <span className="font-bold text-[#F0B90B]">@{activeBook100Round.totalOdds.toFixed(2)}</span>
                     <span
                       className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                        activeBook100Round.mode === "big"
+                        activeBook100Round.variant === "over35" || activeBook100Round.mode === "big"
                           ? "border-[#F0B90B]/50 bg-[#F0B90B]/15 text-[#F0B90B]"
                           : "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
                       }`}
                     >
-                      {activeBook100Round.mode === "big" ? "Big Odd Slip" : "Low Odd Slip"}
+                      {activeBook100Round.variant === "over35"
+                        ? "Book 10 · over 3.5"
+                        : activeBook100Round.mode === "big"
+                          ? "Big Odd Slip"
+                          : "Low Odd Slip"}
                     </span>
                     <span className="text-[11px] text-[#848E9C]">
                       Win est. {activeBook100Round.winProbPct.toFixed(2)}%
@@ -2258,7 +2414,10 @@ export function ResultsHistoryView({
           ) : (
             <div className="space-y-3 rounded-lg border border-[#2B3139] bg-[#0B0E11] px-4 py-6 text-center text-xs text-[#848E9C]">
               <p>
-                {selectedMdLabel} does not have a Book {formatBookTargetLabel(bookTargetView)} slip (pre-match odds were not archived or didn&apos;t reach {formatBookTargetLabel(bookTargetView)}x).
+                {selectedMdLabel} does not have a{" "}
+                {bookHistO35 ? "Book 10 (over 3.5)" : `Book ${formatBookTargetLabel(bookTargetView)}`}{" "}
+                slip (pre-match odds were not archived or didn&apos;t reach{" "}
+                {bookHistO35 ? "10x in ≤3 Over 3.5 legs" : `${formatBookTargetLabel(bookTargetView)}x`}).
               </p>
               {filteredBook100Rounds.length > 0 ? (
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -2301,7 +2460,11 @@ export function ResultsHistoryView({
       ) : hideSecondaryButtons && hasBook100Hist ? (
         bookHistCollapseOpen || lastSeasonOpen ? null : (
           <div className="mt-3 rounded-lg border border-dashed border-[#2B3139] bg-[#0B0E11] px-4 py-5 text-center text-xs text-[#848E9C]">
-            Click <span className="font-semibold text-[#0ECB81]">Book {formatBookTargetLabel(bookTargetView)}</span> or pick a matchday above to view a bet slip.
+            Click{" "}
+            <span className="font-semibold text-[#0ECB81]">
+              {bookHistO35 ? "Book 10 (over 3.5)" : `Book ${formatBookTargetLabel(bookTargetView)}`}
+            </span>{" "}
+            or pick a matchday above to view a bet slip.
           </div>
         )
       ) : showExtraHist && enableExtraMarkets ? (() => {
@@ -2522,7 +2685,15 @@ export function ResultsHistoryView({
         >
           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
             <Ticket className="size-3.5 text-[#0ECB81]" />
-            <span className="font-bold text-[#EAECEF]">Book {formatBookTargetLabel(bookTargetView)}</span>
+            <span className="font-bold text-[#EAECEF]">
+              {activeBook100Round.variant === "over35" ? (
+                <>
+                  Book 10 <span className="text-[9px] font-medium text-[#F0B90B]">over 3.5</span>
+                </>
+              ) : (
+                `Book ${formatBookTargetLabel(bookTargetView)}`
+              )}
+            </span>
             <span className="font-bold text-[#F0B90B]">@{activeBook100Round.totalOdds.toFixed(2)}</span>
             <span className="text-[#848E9C]">
               · {activeBook100Round.hitsCount}/{activeBook100Round.totalLegsCount} legs

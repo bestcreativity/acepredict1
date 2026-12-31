@@ -1211,6 +1211,7 @@ export function SimplePicksView({
       winProbPct: number;
       mode: Book100Mode;
       targetOdds: BookOddsTarget;
+      variant?: "over35";
       legs?: BangBookSelectionInput[];
       totalOdds?: number;
     },
@@ -1514,9 +1515,24 @@ export function SimplePicksView({
 
         try {
           if (isPawaBooking) {
+            const firstPlanMatch = upcomingMatches.find((m) => m.id === plan.legs[0]?.matchId);
+            const canonicalRoundId = firstPlanMatch
+              ? `${firstPlanMatch.seasonId || "0"}:${firstPlanMatch.roundName}`
+              : plan.roundId;
             const res = await bookPawaLegs(
               plan.legs,
               `Pawa Lab Book 10 (Over 3.5 · ${plan.legs.length} legs)`,
+              {
+                roundId: canonicalRoundId,
+                roundName: firstPlanMatch?.roundName || plan.roundName,
+                startTimeIso: plan.startTimeIso,
+                winProbPct: plan.winProbPct,
+                mode: "big",
+                targetOdds: 10,
+                variant: "over35",
+                legs: plan.legs,
+                totalOdds: plan.totalOdds,
+              },
             );
             setPawaSlipResult(res);
             setBookOddsCollapseOpen(false);
@@ -1524,6 +1540,15 @@ export function SimplePicksView({
           }
           const res = await bookBangLabClient(plan.legs, {
             minTotalOdds: 10,
+            book100Meta: {
+              roundId: plan.roundId,
+              roundName: plan.roundName,
+              startTimeIso: plan.startTimeIso,
+              winProbPct: plan.winProbPct,
+              mode: "big",
+              targetOdds: 10,
+              variant: "over35",
+            },
           });
           if (res.totalOdds >= 10) {
             setBookingResult(res);

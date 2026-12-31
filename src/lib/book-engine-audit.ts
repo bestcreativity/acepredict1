@@ -331,7 +331,12 @@ export function buildEngineAuditReport(
   allRounds: Book100RoundHistoryItem[],
 ): BookEngineAuditReport {
   const settled = allRounds
-    .filter((r) => (r.status === "won" || r.status === "lost") && r.legs.length > 0)
+    .filter(
+      (r) =>
+        r.variant !== "over35" &&
+        (r.status === "won" || r.status === "lost") &&
+        r.legs.length > 0,
+    )
     .sort((a, b) => (Date.parse(a.startTimeIso) || 0) - (Date.parse(b.startTimeIso) || 0));
 
   const splitIdx = Math.floor(settled.length * 0.7);

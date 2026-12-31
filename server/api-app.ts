@@ -2433,6 +2433,10 @@ export function createApiApp(): express.Express {
                   ? (n as 1.5 | 2 | 5 | 10 | 20 | 50 | 100)
                   : (100 as const);
               })(),
+              variant:
+                (rawMeta as Record<string, unknown>).variant === "over35"
+                  ? ("over35" as const)
+                  : undefined,
               legs: Array.isArray((rawMeta as Record<string, unknown>).legs)
                 ? ((rawMeta as Record<string, unknown>).legs as unknown[])
                     .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
@@ -2631,6 +2635,10 @@ export function createApiApp(): express.Express {
                 typeof rawMeta.targetOdds === "number" &&
                 [2, 5, 10, 20, 50, 100].includes(rawMeta.targetOdds)
                   ? (rawMeta.targetOdds as 2 | 5 | 10 | 20 | 50 | 100)
+                  : undefined,
+              variant:
+                rawMeta.variant === "over35"
+                  ? ("over35" as const)
                   : undefined,
             }
           : undefined;

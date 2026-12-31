@@ -89,6 +89,7 @@ export interface Book100BookingMeta {
   winProbPct: number;
   mode?: Book100Mode;
   targetOdds?: BookOddsTarget;
+  variant?: "over35";
 }
 
 export async function bookBangLabClient(
