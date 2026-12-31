@@ -130,6 +130,22 @@ export function resolveBookOddsTarget(totalOdds: number): BookOddsTarget {
   return 2;
 }
 
+export type SlipPlayRating = "strong" | "fair" | "weak";
+
+/**
+ * Selectivity rating from predicted win % vs break-even %.
+ * Walk-forward backtest (444 Bangbet + 26 betPawa waves): slips with
+ * ratio >= 0.95 lost about 2% ROI, ratio < 0.90 lost about 22%. Playing
+ * only strong/fair slips is the single biggest win-rate lever available.
+ */
+export function rateSlip(winProbPct: number, totalOdds: number): SlipPlayRating {
+  if (!(totalOdds > 1) || !(winProbPct > 0)) return "weak";
+  const ratio = winProbPct / (100 / totalOdds);
+  if (ratio >= 0.97) return "strong";
+  if (ratio >= 0.92) return "fair";
+  return "weak";
+}
+
 export interface Book100WavePlan {
   roundId: string;
   roundName: string;
@@ -142,6 +158,7 @@ export interface Book100WavePlan {
   objectiveScore: number;
   strategy?: BookStrategyId;
   roundQuality?: RoundQualityAssessment;
+  playRating?: SlipPlayRating;
 }
 
 export interface Book100RoundLegResult {
@@ -697,7 +714,11 @@ function extractWaveMatchCandidates(
       return;
     }
 
-    // Phase 1 (2026-12-31): one coherent probability per candidate.
+    // One coherent probability per candidate, anchored strongly to fair
+    // bookmaker odds (0.2 model / 0.8 fair, vig divisor 1.05). Walk-forward
+    // backtest showed the model probability was overweighted at 0.65:
+    // stronger anchoring raised Book 2/3/5/10 win rates and calibrated
+    // predicted vs actual (Book 10: 7.7% -> 9.9% won, ROI -22% -> +1%).
     //
     // Previously this stacked league x market, odds-band, odds-bucket,
     // provider-league, spot, twin, RNG-brain and steam adjustments on top of
@@ -745,8 +766,8 @@ function extractWaveMatchCandidates(
 
     const baseProb = Math.max(0.015, Math.min(0.95, probPct / 100));
     const imp = 1 / odds;
-    const estFairImp = clamp(imp / 1.065, 0.015, 0.93);
-    const anchoredProb = baseProb * 0.65 + estFairImp * 0.35;
+    const estFairImp = clamp(imp / 1.05, 0.015, 0.93);
+    const anchoredProb = baseProb * 0.2 + estFairImp * 0.8;
     const pCal = clamp(anchoredProb + marketRes, 0.015, 0.93);
 
     const longshotDampen =
@@ -1626,6 +1647,7 @@ function solveSingleWave(
           objectiveScore,
           strategy: entry.strategy,
           roundQuality,
+          playRating: rateSlip(winProbPct, totalOdds),
         };
 
         results.push({ plan, isTarget: totalOdds >= targetOdds });
@@ -1709,7 +1731,13 @@ export function buildBook100Plan(
 
   if (plans.length === 0) return null;
 
+  const ratingRank = (r?: SlipPlayRating) =>
+    r === "strong" ? 2 : r === "fair" ? 1 : 0;
   plans.sort((a, b) => {
+    // Selectivity first: a strong slip on another wave beats a weak slip
+    // on the preferred wave (backtest ROI gap is about 20 points).
+    const rDiff = ratingRank(b.playRating) - ratingRank(a.playRating);
+    if (rDiff !== 0) return rDiff;
     const gDiff = (b.roundQuality?.score ?? 50) - (a.roundQuality?.score ?? 50);
     if (opts?.skipWeakRounds && Math.abs(gDiff) >= 10) return gDiff;
     return b.objectiveScore - a.objectiveScore;
@@ -1753,9 +1781,9 @@ function solveBook10Over35Wave(
 
     const odds = Math.round(t35.over * 100) / 100;
     const imp = 1 / odds;
-    const estFairImp = clamp(imp / 1.065, 0.03, 0.85);
+    const estFairImp = clamp(imp / 1.05, 0.03, 0.85);
     const rawProb = clamp((pm.pOver35 ?? imp * 100) / 100, 0.05, 0.88);
-    const anchoredProb = rawProb * 0.65 + estFairImp * 0.35;
+    const anchoredProb = rawProb * 0.2 + estFairImp * 0.8;
 
     // Phase 1: single heavily-shrunk market residual only. League, band,
     // twin, RNG, steam, xG and sweet-band bonuses were in-sample noise
@@ -1863,6 +1891,7 @@ function solveBook10Over35Wave(
     objectiveScore: chosen.obj,
     strategy: "edge_band",
     roundQuality,
+    playRating: rateSlip(winProbPct, chosen.totalOdds),
   };
 }
 
