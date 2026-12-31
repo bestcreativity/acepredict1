@@ -1463,6 +1463,7 @@ export interface VirtualDeskResponse {
   lastSeasonMatchdays?: VirtualResultsMatchdaySummary[];
   bookCalibration?: import("./bang-book100").BookCalibrationProfile;
   book100Rounds?: import("./bang-book100").Book100RoundHistoryItem[];
+  book100Scoreboard?: import("./book100-scoreboard").Book100Scoreboard;
 }
 
 export interface VirtualResultsMatchdaySummary {

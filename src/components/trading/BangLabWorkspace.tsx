@@ -477,6 +477,7 @@ export function BangLabWorkspace() {
             rngBrain={data.rngBrain}
             upcomingMatches={filteredUpcoming}
             book100Rounds={data.book100Rounds}
+            book100Scoreboard={data.book100Scoreboard}
             enableExtraMarkets
             bangCalibrated
             hideSecondaryButtons={BOOKING_ONLY_MODE}

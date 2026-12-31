@@ -1,6 +1,9 @@
 import {
+  isRemoteKvConfigured,
   isServerlessRuntime,
   readDataFileTextSync,
+  remoteKvGetJson,
+  remoteKvSetJson,
   writeDataAtomicAsync,
   writeDataAtomicSync,
 } from "./runtime-storage.ts";
@@ -54,6 +57,10 @@ import {
   buildEngineAuditReport,
   type BookEngineAuditReport,
 } from "../src/lib/book-engine-audit.ts";
+import {
+  buildBook100Scoreboard,
+  type Book100Scoreboard,
+} from "../src/lib/book100-scoreboard.ts";
 
 const BANG_API_BASE = "https://bet-api.bangbet.com/api/bet";
 const BANG_HUB_URL = "https://www.bangbet.com/ng/virtual";
@@ -78,7 +85,7 @@ const MAX_ODDS_FETCH = 72;
 const ODDS_BATCH_SIZE = 12;
 const MAX_SETTLED = 3_000;
 const MAX_PENDING_SNAPSHOTS = 1_200;
-const MAX_BOOK100_ROUNDS = 240;
+const MAX_BOOK100_ROUNDS = 400; // Phase 2: longer live record for the scoreboard
 const BOOK_ALGO_VERSION = 19; // Phase 1 calibrated probabilities (2026-12-31)
 const PENDING_EXPIRE_MS = 60 * 60_000;
 const POLL_MAX_PER_TICK = 36;
@@ -163,6 +170,7 @@ export interface BangLabResponse {
   rngBrain: VirtualRngBrain;
   bookCalibration: BookCalibrationProfile;
   book100Rounds: Book100RoundHistoryItem[];
+  book100Scoreboard?: Book100Scoreboard;
 }
 
 interface PendingSnapshot {
@@ -325,6 +333,7 @@ interface SavedBook100Round {
   shareUrl?: string | null;
   source: "live" | "booked" | "archived";
   updatedAtMs: number;
+  createdAtMs?: number;
   algoVersion?: number;
 }
 
@@ -379,7 +388,36 @@ function loadBook100Store(): Map<string, SavedBook100Round> {
   } catch {
     // Non-fatal
   }
+  hydrateBook100StoreFromKv(map);
   return map;
+}
+
+const BOOK100_KV_KEY = "acepredict:bang-book100-history:v1";
+let book100KvHydrateStarted = false;
+
+/** Phase 2: merge the durable KV copy into memory (serverless /tmp is
+ *  ephemeral). Booked/live records win over archived reconstructions. */
+function hydrateBook100StoreFromKv(map: Map<string, SavedBook100Round>): void {
+  if (book100KvHydrateStarted || !isRemoteKvConfigured()) return;
+  book100KvHydrateStarted = true;
+  void remoteKvGetJson<SavedBook100Round[]>(BOOK100_KV_KEY)
+    .then((remote) => {
+      if (!Array.isArray(remote)) return;
+      for (const rec of remote) {
+        if (!rec?.roundId || !Array.isArray(rec.legs)) continue;
+        const key = makeBook100StoreKey(
+          rec.roundId,
+          rec.mode || "low",
+          rec.targetOdds || 100,
+          rec.variant === "over35" ? "over35" : undefined,
+        );
+        const existing = map.get(key);
+        const rank = (r: SavedBook100Round) =>
+          (r.wasBooked ? 3 : r.source === "live" ? 2 : 1) * 1e15 + (r.updatedAtMs || 0);
+        if (!existing || rank(rec) > rank(existing)) map.set(key, rec);
+      }
+    })
+    .catch(() => undefined);
 }
 
 function saveBook100Store(map: Map<string, SavedBook100Round>): void {
@@ -411,6 +449,9 @@ function saveBook100Store(map: Map<string, SavedBook100Round>): void {
       map.set(makeBook100StoreKey(r.roundId, r.mode, r.targetOdds, variant), r);
     }
     writeDataAtomicSync(BOOK100_HISTORY_FILE, JSON.stringify(trimmed));
+    if (isRemoteKvConfigured()) {
+      void remoteKvSetJson(BOOK100_KV_KEY, trimmed).catch(() => undefined);
+    }
   } catch {
     // Non-fatal
   }
@@ -497,6 +538,9 @@ function gradeSavedBook100Round(
     bookingCode: rec.bookingCode ?? null,
     shareUrl: rec.shareUrl ?? null,
     source: rec.source,
+    algoVersion: rec.algoVersion,
+    createdAtMs: rec.createdAtMs ?? rec.updatedAtMs,
+    recordedAtMs: rec.updatedAtMs,
     status,
     settledLegsCount,
     hitsCount,
@@ -2450,6 +2494,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
               bookingCode: null,
               shareUrl: null,
               source: "live",
+              createdAtMs: existing?.createdAtMs ?? existing?.updatedAtMs ?? nowMs,
               updatedAtMs: nowMs,
               algoVersion: BOOK_ALGO_VERSION,
             });
@@ -2505,6 +2550,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
               bookingCode: null,
               shareUrl: null,
               source: "live",
+              createdAtMs: existingO35?.createdAtMs ?? existingO35?.updatedAtMs ?? nowMs,
               updatedAtMs: nowMs,
               algoVersion: BOOK_ALGO_VERSION,
             });
@@ -2715,6 +2761,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
               bookingCode: null,
               shareUrl: null,
               source: "archived",
+              createdAtMs: nowMs,
               updatedAtMs: nowMs,
               algoVersion: BOOK_ALGO_VERSION,
             };
@@ -2775,6 +2822,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
             bookingCode: null,
             shareUrl: null,
             source: "archived",
+            createdAtMs: nowMs,
             updatedAtMs: nowMs,
             algoVersion: BOOK_ALGO_VERSION,
           };
@@ -2824,6 +2872,15 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
     rngBrain,
     bookCalibration,
     book100Rounds,
+    // Phase 2: scoreboard over the full stored record (not just the
+    // settled rounds shown in the history list), live vs backtest split.
+    book100Scoreboard: buildBook100Scoreboard(
+      "bang",
+      [...book100Store.values()].map((rec) =>
+        gradeSavedBook100Round(rec, settledById, rec.roundId, rec.roundName, rec.startTimeIso),
+      ),
+      { currentAlgoVersion: BOOK_ALGO_VERSION },
+    ),
   };
 }
 
@@ -3235,6 +3292,7 @@ export async function bookBangSelections(
       bookingCode: code,
       shareUrl,
       source: "booked",
+      createdAtMs: existingBook100?.createdAtMs ?? existingBook100?.updatedAtMs ?? Date.now(),
       updatedAtMs: Date.now(),
       algoVersion: BOOK_ALGO_VERSION,
     });

@@ -719,6 +719,7 @@ export function VirtualDeskWorkspace() {
           rngBrain={data?.rngBrain}
           upcomingMatches={data?.upcomingMatches ?? []}
           book100Rounds={data?.book100Rounds}
+          book100Scoreboard={data?.book100Scoreboard}
           hideSecondaryButtons={BOOKING_ONLY_MODE}
           matchdayCatalog={data?.resultsMatchdays}
           lastSeasonMatchdays={data?.lastSeasonMatchdays}

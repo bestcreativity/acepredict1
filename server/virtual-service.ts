@@ -1,7 +1,10 @@
 import path from "node:path";
 import {
+  isRemoteKvConfigured,
   isServerlessRuntime,
   readDataFileTextSync,
+  remoteKvGetJson,
+  remoteKvSetJson,
   writeDataAtomicAsync,
   writeDataAtomicSync,
 } from "./runtime-storage.ts";
@@ -21,7 +24,9 @@ import type { BangBookSelectionInput } from "../src/lib/bang-api.ts";
 import {
   BOOK_ODDS_TARGETS,
   buildBook100FromArchivedSettled,
+  buildBook100WavePlan,
   buildBook10Over35FromArchivedSettled,
+  buildBook10Over35WavePlan,
   buildBookCalibrationProfile,
   getBookTargetSolveOdds,
   gradeBook100Leg,
@@ -36,6 +41,10 @@ import {
   buildEngineAuditReport,
   type BookEngineAuditReport,
 } from "../src/lib/book-engine-audit.ts";
+import {
+  buildBook100Scoreboard,
+  type Book100Scoreboard,
+} from "../src/lib/book100-scoreboard.ts";
 
 export type HtFtCode =
   | "1/1"
@@ -75,7 +84,7 @@ const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
 const PAWA_BOOK_ALGO_VERSION = 21; // Phase 1 calibrated probabilities (2026-12-31)
-const MAX_PAWA_BOOK100_ROUNDS = 160;
+const MAX_PAWA_BOOK100_ROUNDS = 400; // Phase 2: longer live record for the scoreboard
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
 const MAX_ODDS_SNAPSHOTS = 12_000;
@@ -898,6 +907,7 @@ export interface VirtualDeskResponse {
   lastSeasonMatchdays?: VirtualResultsMatchdaySummary[];
   bookCalibration?: BookCalibrationProfile;
   book100Rounds?: Book100RoundHistoryItem[];
+  book100Scoreboard?: Book100Scoreboard;
 }
 
 export interface VirtualResultsMatchdaySummary {
@@ -6590,6 +6600,7 @@ export async function scanBetPawaVirtualDesk(options?: {
     }
     const pawaCalInput = [...pawaCalById.values()];
     const bookCalibration = buildBookCalibrationProfile(pawaCalInput, []);
+    recordPawaLiveBook100Plans(upcomingMatches, bookCalibration, rngBrain);
     const book100Rounds = buildPawaBook100History(
       analytics.sortedMatches,
       oddsArchive,
@@ -6631,6 +6642,10 @@ export async function scanBetPawaVirtualDesk(options?: {
       })(),
       bookCalibration,
       book100Rounds,
+      // Phase 2: predicted-vs-actual scoreboard, live vs backtest split.
+      book100Scoreboard: buildBook100Scoreboard("pawa", book100Rounds, {
+        currentAlgoVersion: PAWA_BOOK_ALGO_VERSION,
+      }),
     };
 
     const existingWarm = deskCache?.payload ?? null;
@@ -7405,8 +7420,9 @@ interface SavedPawaBook100Round {
   wasBooked: boolean;
   bookingCode?: string | null;
   shareUrl?: string | null;
-  source: "booked" | "archived" | "model";
+  source: "live" | "booked" | "archived" | "model";
   updatedAtMs: number;
+  createdAtMs?: number;
   algoVersion?: number;
 }
 
@@ -7466,7 +7482,13 @@ function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
             : 100;
         const variant = r.variant === "over35" ? ("over35" as const) : undefined;
         const source: SavedPawaBook100Round["source"] =
-          r.source === "booked" ? "booked" : r.source === "model" ? "model" : "archived";
+          r.source === "booked"
+            ? "booked"
+            : r.source === "live"
+              ? "live"
+              : r.source === "model"
+                ? "model"
+                : "archived";
         map.set(makePawaBook100Key(r.roundId, mode, target, variant), {
           ...r,
           mode,
@@ -7480,7 +7502,35 @@ function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
     // Corrupted cache ignored
   }
   pawaBook100Memory = map;
+  hydratePawaBook100StoreFromKv(map);
   return map;
+}
+
+const PAWA_BOOK100_KV_KEY = "acepredict:pawa-book100-history:v1";
+let pawaBook100KvHydrateStarted = false;
+
+/** Phase 2: merge the durable KV copy into memory (serverless /tmp is
+ *  ephemeral). Booked/live records win over backtest reconstructions. */
+function hydratePawaBook100StoreFromKv(map: Map<string, SavedPawaBook100Round>): void {
+  if (pawaBook100KvHydrateStarted || !isRemoteKvConfigured()) return;
+  pawaBook100KvHydrateStarted = true;
+  void remoteKvGetJson<{ rounds?: SavedPawaBook100Round[] }>(PAWA_BOOK100_KV_KEY)
+    .then((remote) => {
+      for (const rec of remote?.rounds ?? []) {
+        if (!rec?.roundId || !Array.isArray(rec.legs)) continue;
+        const key = makePawaBook100Key(
+          rec.roundId,
+          rec.mode === "big" ? "big" : "low",
+          rec.targetOdds || 100,
+          rec.variant === "over35" ? "over35" : undefined,
+        );
+        const existing = map.get(key);
+        const rank = (r: SavedPawaBook100Round) =>
+          (r.wasBooked ? 3 : r.source === "live" ? 2 : 1) * 1e15 + (r.updatedAtMs || 0);
+        if (!existing || rank(rec) > rank(existing)) map.set(key, rec);
+      }
+    })
+    .catch(() => undefined);
 }
 
 function savePawaBook100Store(map: Map<string, SavedPawaBook100Round>): void {
@@ -7488,10 +7538,11 @@ function savePawaBook100Store(map: Map<string, SavedPawaBook100Round>): void {
     const sorted = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
       .slice(0, MAX_PAWA_BOOK100_ROUNDS * 15);
-    writeFileAtomicSync(
-      PAWA_BOOK100_FILE,
-      JSON.stringify({ updatedAt: new Date().toISOString(), rounds: sorted }),
-    );
+    const payload = { updatedAt: new Date().toISOString(), rounds: sorted };
+    writeFileAtomicSync(PAWA_BOOK100_FILE, JSON.stringify(payload));
+    if (isRemoteKvConfigured()) {
+      void remoteKvSetJson(PAWA_BOOK100_KV_KEY, payload).catch(() => undefined);
+    }
   } catch {
     // Disk write failure non-fatal
   }
@@ -7551,6 +7602,9 @@ function gradePawaBook100StoreItems(
       bookingCode: rec.bookingCode ?? null,
       shareUrl: rec.shareUrl ?? null,
       source: rec.source,
+      algoVersion: rec.algoVersion,
+      createdAtMs: rec.createdAtMs ?? rec.updatedAtMs,
+      recordedAtMs: rec.updatedAtMs,
       status,
       settledLegsCount,
       hitsCount,
@@ -7695,6 +7749,7 @@ function solvePawaBook100SingleTask(
       bookingCode: null,
       shareUrl: null,
       source: prep.targetSource,
+      createdAtMs: nowMs,
       updatedAtMs: nowMs,
       algoVersion: PAWA_BOOK_ALGO_VERSION,
     });
@@ -7836,6 +7891,133 @@ function schedulePawaBookBackfill(
     pawaBackfillTimer = setTimeout(stepPawaBookBackfill, 120);
     if (typeof pawaBackfillTimer.unref === "function") pawaBackfillTimer.unref();
   }
+}
+
+const pawaLiveSolvedWaveCounts = new Map<string, number>();
+
+/**
+ * Phase 2: record betPawa live Book100 plans before kickoff.
+ *
+ * Previously betPawa slips were only reconstructed after matches settled
+ * (archived/model backtest) or saved when booked, so there was no live
+ * record to grade. Now, on each desk build, the nearest upcoming wave's
+ * plans for every target/mode are solved server-side and stored with
+ * source "live", creation time and algo version. A stored live slip is
+ * refreshed only while its wave is still upcoming and the wave gained
+ * matches (or the algo changed); createdAtMs keeps the first recording.
+ */
+function recordPawaLiveBook100Plans(
+  upcomingMatches: VirtualUpcomingMatch[],
+  bookCalibration: BookCalibrationProfile,
+  rngBrain: VirtualRngBrain | undefined,
+): void {
+  const nowMs = Date.now();
+  const byWave = new Map<string, VirtualUpcomingMatch[]>();
+  for (const m of upcomingMatches) {
+    const arr = byWave.get(m.roundId) ?? [];
+    arr.push(m);
+    byWave.set(m.roundId, arr);
+  }
+  let nearest: { roundId: string; matches: VirtualUpcomingMatch[]; startMs: number } | null =
+    null;
+  for (const [roundId, matches] of byWave.entries()) {
+    const startMs =
+      Date.parse(matches[0]?.matchStartIso || matches[0]?.roundStartIso || "") || 0;
+    if (startMs <= nowMs + 15_000 || matches.length < 2) continue;
+    if (!nearest || startMs < nearest.startMs) nearest = { roundId, matches, startMs };
+  }
+  if (!nearest) return;
+
+  const store = loadPawaBook100Store();
+  const { roundId, matches: waveMatches, startMs } = nearest;
+  let dirty = false;
+
+  const recordPlan = (
+    mode: Book100Mode,
+    target: BookOddsTarget,
+    variant: "over35" | undefined,
+    plan: { legs: BangBookSelectionInput[]; totalOdds: number; winProbPct: number; roundName: string; startTimeIso: string } | null,
+  ) => {
+    if (!plan || plan.totalOdds < target || plan.legs.length === 0) return;
+    const key = makePawaBook100Key(roundId, mode, target, variant);
+    const existing = store.get(key);
+    if (existing?.wasBooked) return;
+    store.set(key, {
+      roundId,
+      roundName: plan.roundName,
+      startTimeMs: startMs,
+      startTimeIso: plan.startTimeIso,
+      mode,
+      targetOdds: target,
+      ...(variant === "over35" ? { variant } : {}),
+      legs: plan.legs,
+      totalOdds: plan.totalOdds,
+      winProbPct: plan.winProbPct,
+      wasBooked: false,
+      bookingCode: null,
+      shareUrl: null,
+      source: "live",
+      createdAtMs: existing?.createdAtMs ?? existing?.updatedAtMs ?? nowMs,
+      updatedAtMs: nowMs,
+      algoVersion: PAWA_BOOK_ALGO_VERSION,
+    });
+    dirty = true;
+  };
+
+  for (const target of BOOK_ODDS_TARGETS) {
+    for (const mode of PAWA_BOOK100_MODES) {
+      const key = makePawaBook100Key(roundId, mode, target);
+      const existing = store.get(key);
+      if (existing?.wasBooked) continue;
+      const prevCount = pawaLiveSolvedWaveCounts.get(key) ?? 0;
+      if (
+        existing?.source === "live" &&
+        existing.algoVersion === PAWA_BOOK_ALGO_VERSION &&
+        waveMatches.length <= prevCount
+      ) {
+        continue;
+      }
+      pawaLiveSolvedWaveCounts.set(key, waveMatches.length);
+      recordPlan(
+        mode,
+        target,
+        undefined,
+        buildBook100WavePlan(waveMatches, {
+          provider: "pawa",
+          targetOdds: getBookTargetSolveOdds(target),
+          minOdds: target,
+          mode,
+          calibration: bookCalibration,
+          rngBrain,
+        }),
+      );
+    }
+  }
+  {
+    const key = makePawaBook100Key(roundId, "big", 10, "over35");
+    const existing = store.get(key);
+    const prevCount = pawaLiveSolvedWaveCounts.get(key) ?? 0;
+    if (
+      !existing?.wasBooked &&
+      !(
+        existing?.source === "live" &&
+        existing.algoVersion === PAWA_BOOK_ALGO_VERSION &&
+        waveMatches.length <= prevCount
+      )
+    ) {
+      pawaLiveSolvedWaveCounts.set(key, waveMatches.length);
+      const plan = buildBook10Over35WavePlan(waveMatches, {
+        provider: "pawa",
+        minOdds: 10,
+        maxLegs: 3,
+        calibration: bookCalibration,
+        rngBrain,
+      });
+      if (plan && plan.legs.length <= 3) recordPlan("big", 10, "over35", plan);
+    }
+  }
+
+  if (dirty) savePawaBook100Store(store);
 }
 
 function buildPawaBook100History(
@@ -8186,6 +8368,7 @@ export async function bookVirtualSelections(params: {
       bookingCode: attempt.code ?? null,
       shareUrl,
       source: "booked",
+      createdAtMs: nowMs,
       updatedAtMs: nowMs,
       algoVersion: PAWA_BOOK_ALGO_VERSION,
     });
@@ -8204,6 +8387,9 @@ export async function bookVirtualSelections(params: {
         bookingCode: attempt.code ?? null,
         shareUrl,
         source: "booked",
+        algoVersion: PAWA_BOOK_ALGO_VERSION,
+        createdAtMs: nowMs,
+        recordedAtMs: nowMs,
         status: "pending",
         settledLegsCount: 0,
         hitsCount: 0,

@@ -11,6 +11,7 @@ import type {
   BookCalibrationProfile,
   BookOddsTarget,
 } from "./bang-book100";
+import type { Book100Scoreboard } from "./book100-scoreboard";
 
 export interface BangTrainingSummary {
   settledMatchesCount: number;
@@ -36,6 +37,7 @@ export interface BangLabResponse {
   rngBrain?: VirtualRngBrain;
   bookCalibration?: BookCalibrationProfile;
   book100Rounds?: Book100RoundHistoryItem[];
+  book100Scoreboard?: Book100Scoreboard;
 }
 
 export interface BangBookSelectionInput {

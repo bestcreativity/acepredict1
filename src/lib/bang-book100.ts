@@ -161,6 +161,13 @@ export interface Book100RoundHistoryItem {
   bookingCode?: string | null;
   shareUrl?: string | null;
   source: "live" | "booked" | "archived" | "model";
+  /** Algorithm version that produced this slip (Phase 2 scoreboard). */
+  algoVersion?: number;
+  /** When the slip was first recorded, epoch ms. */
+  createdAtMs?: number;
+  /** When the slip was last recorded/updated, epoch ms. A live slip must
+   *  have been recorded before its round start to count as live. */
+  recordedAtMs?: number;
   status: "won" | "lost" | "pending";
   settledLegsCount: number;
   hitsCount: number;

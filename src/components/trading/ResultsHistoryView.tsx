@@ -32,6 +32,11 @@ import {
   type VirtualUpcomingMatch,
 } from "@/lib/virtual-api";
 import { PatternMatchDots } from "@/components/trading/SimplePicksView";
+import { Book100ScoreboardPanel } from "@/components/trading/Book100ScoreboardPanel";
+import {
+  buildBook100Scoreboard,
+  type Book100Scoreboard,
+} from "@/lib/book100-scoreboard";
 
 export interface ResultsHistoryItem {
   id: string;
@@ -595,6 +600,7 @@ export function ResultsHistoryView({
   rngBrain,
   upcomingMatches = [],
   book100Rounds,
+  book100Scoreboard,
   enableExtraMarkets = false,
   bangCalibrated = false,
   hideSecondaryButtons = false,
@@ -611,6 +617,7 @@ export function ResultsHistoryView({
   rngBrain?: VirtualRngBrain;
   upcomingMatches?: VirtualUpcomingMatch[];
   book100Rounds?: Book100RoundHistoryItem[];
+  book100Scoreboard?: Book100Scoreboard;
   enableExtraMarkets?: boolean;
   bangCalibrated?: boolean;
   hideSecondaryButtons?: boolean;
@@ -906,6 +913,15 @@ export function ResultsHistoryView({
     activeMatchdayKey,
     onSelectMatchday,
   ]);
+
+  const resolvedScoreboard = useMemo(
+    () =>
+      book100Scoreboard ??
+      (book100Rounds && book100Rounds.length > 0
+        ? buildBook100Scoreboard(bangCalibrated ? "bang" : "pawa", book100Rounds)
+        : undefined),
+    [book100Scoreboard, book100Rounds, bangCalibrated],
+  );
 
   const book100SummaryStats = useMemo(() => {
     const list = filteredBook100Rounds;
@@ -2285,6 +2301,9 @@ export function ResultsHistoryView({
         </div>
       ) : showBook100Hist && hasBook100Hist ? (
         <div className="mt-4 space-y-3">
+          {resolvedScoreboard ? (
+            <Book100ScoreboardPanel scoreboard={resolvedScoreboard} />
+          ) : null}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-[#2B3139] bg-[#0B0E11] px-3 py-2">
