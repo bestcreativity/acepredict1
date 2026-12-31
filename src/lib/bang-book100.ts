@@ -2,7 +2,6 @@ import type { BangBookSelectionInput } from "./bang-api";
 import type {
   FullOddsTwinPick,
   HtFtCode,
-  PreMatchPatternId,
   VirtualPoissonModel,
   VirtualRngBrain,
   VirtualUpcomingMatch,
@@ -244,23 +243,10 @@ const MIN_ODDS_FLOOR = 100.0;
 const TARGET_ODDS_BUFFER = 104.0;
 const MAX_LEGS_PER_SLIP = 20;
 
-// Empirical fallback residuals calibrated across 2,690 settled Bangbet matches
-const PRIOR_MARKET_RESIDUALS: Partial<Record<BookCalMarketKey, number>> = {
-  home: -0.01,
-  bttsYes: -0.04,
-  over15: -0.045,
-  away: -0.01,
-  dc12: -0.012,
-  dc1X: -0.075,
-  dcX2: -0.085,
-  draw: -0.05,
-  over25: -0.03,
-  over35: -0.035,
-  bttsNo: -0.025,
-  under15: -0.05,
-  under25: -0.055,
-  under35: -0.022,
-};
+// Phase 1 (2026-12-31): residuals are measured against de-vigged fair implied
+// probability, so the honest prior is 0. The previous all-negative priors were
+// fitted in-sample and pushed every market's probability down unevenly.
+const PRIOR_MARKET_RESIDUALS: Partial<Record<BookCalMarketKey, number>> = {};
 
 const TRAP_MARKET_KEYS = new Set<BookCalMarketKey>([
   "under25",
@@ -347,6 +333,32 @@ function getMarketOddsBandKey(mkt: BookCalMarketKey, odds: number): string {
     return `${mkt}:2.10+`;
   }
   return `${mkt}:${getOddsBucket(odds)}`;
+}
+
+/**
+ * Phase 1 slip-probability calibration.
+ *
+ * Grading the stored live Bangbet slips showed displayed win probability was
+ * 1.15x break-even at odds 1.5 rising to 2.38x at odds 100, while actual
+ * results were at or below break-even. That gap is the optimizer's curse:
+ * the solver picks the legs where model error is most positive, and the
+ * error compounds with every added leg. Until a live predicted-vs-actual
+ * record proves a real edge, never display more than a 2% edge over
+ * break-even, and shrink the raw product a little more for each extra leg.
+ */
+export function calibrateSlipWinProbPct(
+  rawProb: number,
+  totalOdds: number,
+  legCount: number,
+): number {
+  if (!Number.isFinite(rawProb) || rawProb <= 0) return 0;
+  if (!Number.isFinite(totalOdds) || totalOdds <= 1) {
+    return Math.round(clamp(rawProb, 0, 0.99) * 10000) / 100;
+  }
+  const breakEven = 1 / totalOdds;
+  const legShrink = Math.pow(0.98, Math.max(0, legCount - 1));
+  const calibrated = Math.min(rawProb * legShrink, breakEven * 1.02);
+  return Math.round(clamp(calibrated, 0, 0.99) * 10000) / 100;
 }
 
 export function buildBookCalibrationProfile(
@@ -518,42 +530,42 @@ export function buildBookCalibrationProfile(
       n: acc.rawN,
       actualPct: Math.round(actual * 1000) / 10,
       impliedPct: Math.round(imp * 1000) / 10,
-      residual: Math.round(clamp(shrunk, -0.14, 0.12) * 10000) / 10000,
+      residual: Math.round(clamp(shrunk, -0.05, 0.05) * 10000) / 10000,
     };
   };
 
   const byMarket: Partial<Record<BookCalMarketKey, BookCalibrationStat>> = {};
   for (const [k, acc] of marketAcc.entries()) {
-    byMarket[k] = toStat(acc, 30, PRIOR_MARKET_RESIDUALS[k] ?? 0);
+    byMarket[k] = toStat(acc, 250, PRIOR_MARKET_RESIDUALS[k] ?? 0);
   }
 
   const byLeague: Record<string, BookCalibrationStat> = {};
   for (const [k, acc] of leagueAcc.entries()) {
-    byLeague[k] = toStat(acc, 65, 0);
+    byLeague[k] = toStat(acc, 400, 0);
   }
 
   const byLeagueMarket: Record<string, BookCalibrationStat> = {};
   for (const [k, acc] of leagueMarketAcc.entries()) {
     const mkt = k.split("|")[1] as BookCalMarketKey;
     const baseMarketRes = byMarket[mkt]?.residual ?? PRIOR_MARKET_RESIDUALS[mkt] ?? 0;
-    byLeagueMarket[k] = toStat(acc, 42, baseMarketRes);
+    byLeagueMarket[k] = toStat(acc, 600, baseMarketRes);
   }
 
   const byOddsBandMarket: Record<string, BookCalibrationStat> = {};
   for (const [k, acc] of bandMarketAcc.entries()) {
     const mkt = k.split(":")[0] as BookCalMarketKey;
     const baseMarketRes = byMarket[mkt]?.residual ?? PRIOR_MARKET_RESIDUALS[mkt] ?? 0;
-    byOddsBandMarket[k] = toStat(acc, 45, baseMarketRes);
+    byOddsBandMarket[k] = toStat(acc, 600, baseMarketRes);
   }
 
   const byOddsBucket: Partial<Record<BookCalOddsBucket, BookCalibrationStat>> = {};
   for (const [k, acc] of bucketAcc.entries()) {
-    byOddsBucket[k] = toStat(acc, 75, 0);
+    byOddsBucket[k] = toStat(acc, 400, 0);
   }
 
   const byExtraGroup: Record<string, BookCalibrationStat> = {};
   for (const [k, acc] of extraAcc.entries()) {
-    byExtraGroup[k] = toStat(acc, 40, -0.018);
+    byExtraGroup[k] = toStat(acc, 300, 0);
   }
 
   return {
@@ -591,210 +603,10 @@ function parseStartMs(m: VirtualUpcomingMatch): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-function collectTwinSignals(m: VirtualUpcomingMatch): FullOddsTwinPick[] {
-  const picks: FullOddsTwinPick[] = [];
-  if (m.fullOddsBest100) picks.push(m.fullOddsBest100);
-  if (m.tttPicks) {
-    for (const p of Object.values(m.tttPicks)) {
-      if (p) picks.push(p);
-    }
-  }
-  return picks;
-}
-
-function mapPatternToMarketKey(
-  pid: PreMatchPatternId,
-  pm: VirtualPoissonModel,
-): BookCalMarketKey | null {
-  switch (pid) {
-    case "1x2":
-      return pm.p1 >= pm.p2 ? "home" : "away";
-    case "dc12":
-      return "dc12";
-    case "btts":
-      return "bttsYes";
-    case "ng":
-      return "bttsNo";
-    case "over15":
-      return "over15";
-    case "under15":
-      return "under15";
-    case "over25":
-      return "over25";
-    case "under25":
-      return "under25";
-    case "over35":
-      return "over35";
-    case "under35":
-      return "under35";
-    case "draw":
-      return "draw";
-    default:
-      return null;
-  }
-}
-
-const OPPOSITE_MARKET_MAP: Partial<Record<BookCalMarketKey, BookCalMarketKey[]>> = {
-  home: ["away", "dcX2"],
-  away: ["home", "dc1X"],
-  draw: ["dc12"],
-  dc12: ["draw"],
-  dc1X: ["away"],
-  dcX2: ["home"],
-  bttsYes: ["bttsNo"],
-  bttsNo: ["bttsYes"],
-  over15: ["under15"],
-  under15: ["over15"],
-  over25: ["under25"],
-  under25: ["over25"],
-  over35: ["under35"],
-  under35: ["over35"],
-};
-
-function computeTwinMatchScore(
-  marketKey: BookCalMarketKey,
-  htFtCode: HtFtCode | undefined,
-  twins: FullOddsTwinPick[],
-  pm: VirtualPoissonModel,
-): { probBoost: number; objBoost: number; netSupport: number } {
-  if (twins.length === 0) return { probBoost: 0, objBoost: 0, netSupport: 0 };
-
-  let confirmScore = 0;
-  let conflictScore = 0;
-  const opps = OPPOSITE_MARKET_MAP[marketKey] ?? [];
-
-  for (const t of twins) {
-    if (!t || t.twinCount < 4) continue;
-    const sampleScale = Math.min(1, t.twinCount / 16);
-    const edge = typeof t.edgePct === "number" ? t.edgePct : 0;
-    const edgeScale = clamp(0.6 + edge * 0.06, 0.25, 1.4);
-
-    if (htFtCode) {
-      const targetHtPid = `htft${htFtCode.replace("/", "").toLowerCase()}` as PreMatchPatternId;
-      if (t.marketId === targetHtPid && edge >= -1) {
-        confirmScore += sampleScale * edgeScale;
-      }
-      continue;
-    }
-
-    const mapped = mapPatternToMarketKey(t.marketId, pm);
-    if (!mapped) continue;
-
-    if (mapped === marketKey && edge >= -1.5) {
-      confirmScore += sampleScale * edgeScale;
-    } else if (opps.includes(mapped) && edge >= 1.5) {
-      conflictScore += sampleScale * clamp(edge * 0.08, 0.4, 1.2);
-    }
-  }
-
-  const net = confirmScore - conflictScore * 0.75;
-  const probBoost = clamp(net * 0.011, -0.025, 0.042);
-  const objBoost = clamp(net * 0.026, -0.055, 0.095);
-  return { probBoost, objBoost, netSupport: net };
-}
-
-function computeRngBrainAdjust(
-  marketKey: BookCalMarketKey,
-  m: VirtualUpcomingMatch,
-  rngBrain: VirtualRngBrain | undefined,
-  cal: BookCalibrationProfile | undefined,
-): { probAdj: number; objAdj: number } {
-  let probAdj = 0;
-  let objAdj = 0;
-
-  if (rngBrain?.deepForensics) {
-    const drawGap = rngBrain.deepForensics.liveCalibration?.drawGapPct ?? 0;
-    if (Math.abs(drawGap) >= 0.8) {
-      const dg = clamp(drawGap / 100, -0.05, 0.05);
-      if (marketKey === "draw") {
-        probAdj += dg * 0.45;
-        objAdj += dg * 0.8;
-      } else if (marketKey === "dc1X" || marketKey === "dcX2") {
-        probAdj += dg * 0.25;
-      } else if (marketKey === "dc12") {
-        probAdj -= dg * 0.45;
-        objAdj -= dg * 0.7;
-      } else if (marketKey === "home" || marketKey === "away") {
-        probAdj -= Math.max(0, dg) * 0.22;
-      }
-    }
-
-    const lp = rngBrain.deepForensics.leagueProfiles?.find(
-      (x) => x.leagueName.toLowerCase() === (m.leagueName || "").toLowerCase(),
-    );
-    if (lp && lp.matches >= 25) {
-      const sampleW = Math.min(1, lp.matches / 120);
-      const o25Dev = clamp((lp.o25Pct - 50) / 100, -0.08, 0.08) * sampleW;
-      const ggDev = clamp((lp.ggPct - 49) / 100, -0.08, 0.08) * sampleW;
-      const drDev = clamp((lp.drawPct - 26.5) / 100, -0.06, 0.06) * sampleW;
-
-      if (marketKey === "over15" || marketKey === "over25" || marketKey === "over35") {
-        probAdj += o25Dev * 0.35;
-        objAdj += o25Dev * 0.6;
-      } else if (marketKey === "under15" || marketKey === "under25" || marketKey === "under35") {
-        probAdj -= o25Dev * 0.35;
-      }
-
-      if (marketKey === "bttsYes") {
-        probAdj += ggDev * 0.4;
-        objAdj += ggDev * 0.7;
-      } else if (marketKey === "bttsNo") {
-        probAdj -= ggDev * 0.35;
-      }
-
-      if (marketKey === "dc12") {
-        probAdj -= drDev * 0.35;
-        objAdj -= drDev * 0.6;
-      } else if (marketKey === "dc1X" || marketKey === "dcX2" || marketKey === "draw") {
-        probAdj += drDev * 0.28;
-      }
-    }
-  }
-
-  // Empirical cross-wave draw mean-reversion from newest 20 settled matches
-  if (cal?.recentWindow && cal.recentWindow.n >= 15) {
-    const rw = cal.recentWindow;
-    if (rw.drawPct >= 30) {
-      if (marketKey === "dc12") {
-        probAdj += 0.018;
-        objAdj += 0.032;
-      } else if (marketKey === "draw") {
-        probAdj -= 0.018;
-        objAdj -= 0.035;
-      }
-    } else if (rw.drawPct <= 14) {
-      if (marketKey === "dc12") {
-        probAdj -= 0.01;
-        objAdj -= 0.015;
-      } else if (marketKey === "draw") {
-        probAdj += 0.01;
-      }
-    }
-  }
-
-  // Use H2H and preMatchTraits already computed per match
-  const tr = m.preMatchTraits;
-  if (tr) {
-    if (tr.h2hAvgGoals !== null && tr.h2hSample >= 2) {
-      if (tr.h2hAvgGoals >= 3.15 && (marketKey === "over15" || marketKey === "over25" || marketKey === "bttsYes")) {
-        probAdj += 0.014;
-        objAdj += 0.025;
-      } else if (tr.h2hAvgGoals <= 1.85 && (marketKey === "over25" || marketKey === "over35" || marketKey === "bttsYes")) {
-        probAdj -= 0.014;
-        objAdj -= 0.025;
-      }
-    }
-    if (tr.combDefLeak >= 3.1 && (marketKey === "bttsYes" || marketKey === "over15" || marketKey === "over25")) {
-      probAdj += 0.01;
-      objAdj += 0.02;
-    }
-  }
-
-  return {
-    probAdj: clamp(probAdj, -0.045, 0.045),
-    objAdj: clamp(objAdj, -0.075, 0.075),
-  };
-}
+// Phase 1: twin-signal and RNG-brain probability adjustments were removed
+// here. The RNG brain's own memory tests showed ~zero correlation, and twin
+// boosts double-counted the odds signal already inside the Poisson model.
+// They may return only if a walk-forward test proves out-of-sample gain.
 
 function inferExtraMarketKey(groupId: string, label: string, outcomeId: string): BookCalMarketKey {
   const lbl = label.toLowerCase();
@@ -837,9 +649,6 @@ function extractWaveMatchCandidates(
   const startTimeIso = m.matchStartIso || m.roundStartIso;
 
   const cal = ctx?.calibration;
-  const leagueStat = cal?.byLeague[m.leagueName];
-  const leagueRes = leagueStat?.residual ?? 0;
-  const twins = collectTwinSignals(m);
 
   const list: Book100Candidate[] = [];
   const push = (
@@ -868,35 +677,29 @@ function extractWaveMatchCandidates(
       return;
     }
 
+    // Phase 1 (2026-12-31): one coherent probability per candidate.
+    //
+    // Previously this stacked league x market, odds-band, odds-bucket,
+    // provider-league, spot, twin, RNG-brain and steam adjustments on top of
+    // a Poisson probability that was already blended toward bookmaker odds,
+    // then added most of them again in the solver objective. Grading stored
+    // live slips showed that made displayed win probability 2-4x reality at
+    // high target odds. Now: Poisson probability anchored once toward
+    // de-vigged fair odds, plus a single heavily-shrunk market-level
+    // calibration residual (capped at +/-2.5pp, only with >=50 observations).
+    // Call-site spot bonuses/traps (verifiedBonus, spotProbAdj, spotTrap)
+    // are intentionally ignored until they are validated out-of-sample.
+    void verifiedBonus;
+    void spotProbAdj;
+    void spotTrap;
+    void htFtCode;
     const calMarketStat = cal?.byMarket[marketKey];
-    const baseMarketRes =
-      calMarketStat && calMarketStat.n >= 10
-        ? calMarketStat.residual
-        : (PRIOR_MARKET_RESIDUALS[marketKey] ?? 0);
+    const marketRes =
+      calMarketStat && calMarketStat.n >= 50
+        ? clamp(calMarketStat.residual, -0.025, 0.025)
+        : 0;
 
-    // Combine exact Bangbet Odds-Band × Market + League × Market + ExtraGroup residuals
-    const lmStat = cal?.byLeagueMarket?.[`${m.leagueName}|${marketKey}`];
-    const bandStat = cal?.byOddsBandMarket?.[getMarketOddsBandKey(marketKey, odds)];
-    const extraStat =
-      marketKey === "extra" || marketKey === "htFt"
-        ? cal?.byExtraGroup?.[`${marketId}:${outcomeId}`]
-        : undefined;
-
-    let marketRes = baseMarketRes;
-    if (extraStat && extraStat.n >= 8) {
-      marketRes = extraStat.residual;
-    } else if (bandStat && bandStat.n >= 20 && lmStat && lmStat.n >= 12) {
-      marketRes = bandStat.residual * 0.48 + lmStat.residual * 0.34 + baseMarketRes * 0.18;
-    } else if (bandStat && bandStat.n >= 20) {
-      marketRes = bandStat.residual * 0.68 + baseMarketRes * 0.32;
-    } else if (lmStat && lmStat.n >= 12) {
-      marketRes = lmStat.residual * 0.78 + baseMarketRes * 0.22;
-    }
-
-    const bucketRes = cal?.byOddsBucket[getOddsBucket(odds)]?.residual ?? 0;
-
-    const isEmpiricallyBadTrap =
-      TRAP_MARKET_KEYS.has(marketKey) || marketRes <= -0.068 || spotTrap;
+    const isEmpiricallyBadTrap = TRAP_MARKET_KEYS.has(marketKey);
     const isHardVetoExtraMarket =
       marketId === "30" ||
       marketId === "37" ||
@@ -905,12 +708,13 @@ function extractWaveMatchCandidates(
       marketId === "66" ||
       marketId === "23" ||
       marketId === "24" ||
-      marketId === "14" || // 3W Hcp (-13.0% edge)
-      marketId === "52" || // High Half (-12.1% edge)
-      (marketId === "19" && outcomeId === "13") || // Home U1.5 (-12.5% edge)
-      (marketId === "19" && outcomeId === "12" && specifiers.includes("total=1.5")); // Home O1.5 (-12.8% edge)
+      marketId === "14" ||
+      marketId === "52" ||
+      (marketId === "19" && outcomeId === "13") ||
+      (marketId === "19" && outcomeId === "12" && specifiers.includes("total=1.5"));
 
-    // Veto true bleeder extra markets in both Low & Big modes (and Exact Goals in Low) unless fallback pool is needed
+    // Keep only structural margin/reliability vetoes for extra markets
+    // (and Exact Goals in Low) unless the fallback pool is needed.
     if (
       !allowTrapFallback &&
       (isHardVetoExtraMarket ||
@@ -920,114 +724,19 @@ function extractWaveMatchCandidates(
     }
 
     const baseProb = Math.max(0.015, Math.min(0.95, probPct / 100));
-    const twinSig = computeTwinMatchScore(marketKey, htFtCode, twins, pm);
-    const rngSig = computeRngBrainAdjust(marketKey, m, ctx?.rngBrain, cal);
-
-    const lineMove = m.marketMoves?.[marketKey] ?? 0;
-    const steamProbAdj = Math.abs(lineMove) >= 0.015 ? clamp(lineMove * 0.18, -0.022, 0.018) : 0;
-    const steamObjAdj = Math.abs(lineMove) >= 0.015 ? clamp(lineMove * 0.45, -0.04, 0.032) : 0;
-
     const imp = 1 / odds;
     const estFairImp = clamp(imp / 1.065, 0.015, 0.93);
-    const anchoredProb = baseProb * 0.78 + estFairImp * 0.22;
-    const effectiveLeagueRes = lmStat && lmStat.n >= 12 ? 0 : leagueRes * 0.35;
-    let providerLeaguePrior = 0;
-    if (!(lmStat && lmStat.n >= 12)) {
-      const lgLower = (m.leagueName || "").toLowerCase();
-      if (ctx?.provider === "pawa") {
-        if (lgLower.includes("spanish") || lgLower.includes("spain")) {
-          providerLeaguePrior = 0.028;
-        } else if (lgLower.includes("portugu")) {
-          providerLeaguePrior = 0.02;
-        } else if (lgLower.includes("french") || lgLower.includes("france")) {
-          providerLeaguePrior = 0.008;
-        } else if (lgLower.includes("italian") || lgLower.includes("italy")) {
-          providerLeaguePrior = -0.01;
-        } else if (lgLower.includes("german")) {
-          providerLeaguePrior = -0.08;
-        } else if (lgLower.includes("dutch") || lgLower.includes("netherland")) {
-          providerLeaguePrior = -0.032;
-        }
-      } else if (ctx?.provider === "bang") {
-        if (lgLower.includes("english")) {
-          providerLeaguePrior = 0.014;
-        } else if (lgLower.includes("asian")) {
-          providerLeaguePrior = 0.01;
-        } else if (lgLower.includes("champions")) {
-          providerLeaguePrior = -0.028;
-        } else if (lgLower.includes("nations") || lgLower.includes("euro")) {
-          providerLeaguePrior = -0.012;
-        }
-      }
-    }
-    const calShift = clamp(
-      marketRes * 0.92 + effectiveLeagueRes + providerLeaguePrior + bucketRes * 0.45,
-      -0.12,
-      0.09,
-    );
-    const pCal = clamp(
-      anchoredProb + calShift + spotProbAdj + twinSig.probBoost + rngSig.probAdj + steamProbAdj,
-      0.015,
-      0.93,
-    );
-    const boundedEdge = Math.max(-0.06, Math.min(0.06, pCal - imp));
+    const anchoredProb = baseProb * 0.65 + estFairImp * 0.35;
+    const pCal = clamp(anchoredProb + marketRes, 0.015, 0.93);
 
-    const trapPenalty = isEmpiricallyBadTrap ? -0.22 : 0;
-    const calBonus = marketRes * 1.05 + effectiveLeagueRes * 0.4 + bucketRes * 0.55;
     const longshotDampen =
       mode === "low"
         ? Math.max(0, odds - 2.6) * 0.035
         : Math.max(0, odds - 6.5) * 0.025;
-    const legVigCost = mode === "low" ? -0.038 : -0.028;
-
-    // v11 real-data killer shields & swap preferences (grounded in Pawa + Bang live audits)
-    let v11Adj = 0;
-    const recentDrawPct = cal?.recentWindow?.drawPct ?? 0;
-    const drawPrice = m.odds1X2?.draw ?? 0;
-    const over15Price = m.totals?.find((t) => t.line === "1.5")?.over ?? 99;
-
-    // Cross-site DC 12 -> Over 1.5 & Home (1) draw-regime guards
-    if (marketKey === "dc12" && !isAsian && over15Price <= 1.32 && drawPrice >= 3.25) {
-      v11Adj -= 0.015;
-    } else if (marketKey === "over15" && odds >= 1.15 && odds <= 1.4) {
-      v11Adj += ctx?.provider === "pawa" ? 0.034 : 0.022;
-    }
-    if (
-      marketKey === "home" &&
-      odds >= 1.55 &&
-      odds <= 2.35 &&
-      (recentDrawPct >= 29 || (drawPrice > 1.02 && drawPrice <= 3.15))
-    ) {
-      v11Adj -= 0.028;
-    }
-
-    if (ctx?.provider === "bang") {
-      if (marketId === "20") v11Adj -= 0.14;
-      if (mode === "big" && marketKey === "away" && odds >= 2.3) v11Adj -= 0.06;
-      if (mode === "big" && marketId === "21") v11Adj -= 0.065;
-    } else if (ctx?.provider === "pawa") {
-      if (marketKey === "bttsYes" && odds >= 1.45) v11Adj -= 0.025;
-      if (marketKey === "bttsNo") {
-        v11Adj += odds >= 1.68 && odds <= 2.15 ? 0.015 : -0.025;
-      }
-      if (marketKey === "under25") v11Adj -= 0.045;
-      if (marketKey === "under35") v11Adj -= 0.022;
-      if (marketKey === "over35") v11Adj -= 0.085; // Over 3.5 bled -28.4% on Pawa
-      if (marketKey === "away" && odds >= 1.65) v11Adj -= 0.025;
-    }
-
-    const obj =
-      Math.log(pCal) +
-      boundedEdge * 0.55 +
-      verifiedBonus +
-      calBonus +
-      twinSig.objBoost +
-      rngSig.objAdj +
-      steamObjAdj +
-      trapPenalty +
-      v11Adj +
-      legVigCost -
-      longshotDampen;
+    // Objective is log win-probability (what the slip is judged on), with a
+    // small per-leg complexity cost and longshot dampening. Edge/calibration
+    // terms are not added again here; they are already inside pCal.
+    const obj = Math.log(pCal) - 0.015 - longshotDampen;
 
     list.push({
       leg: {
@@ -1046,8 +755,8 @@ function extractWaveMatchCandidates(
       prob: pCal,
       edge: pCal - imp,
       obj,
-      calResidual: marketRes + leagueRes * 0.35 + bucketRes * 0.35,
-      twinBoost: twinSig.objBoost,
+      calResidual: marketRes,
+      twinBoost: 0,
       marketKey,
       isTrap: isEmpiricallyBadTrap,
       isMicroAnchor,
@@ -1549,47 +1258,29 @@ function scoreCandidateForStrategy(
   mode: Book100Mode,
   drawPctRecent = 0,
 ): number {
-  const hitProbWeight = targetOdds <= 2.2 ? 1.25 : 1.0;
-  const logP = Math.log(c.prob) * hitProbWeight;
+  // Phase 1: every strategy scores by log win-probability. Calibration and
+  // edge are already inside c.prob; adding them again here double-counted
+  // the same signal and inflated longshot slips. Only small structural
+  // preferences remain (single-leg acceptance, micro anchors, odds shape).
+  void drawPctRecent;
+  const logP = Math.log(c.prob) * (targetOdds <= 2.2 ? 1.1 : 1.0);
+  const perLegCost = mode === "low" ? 0.015 : 0.01;
   if (strategy === "sniper") {
-    // Minimal legs: for <= 1.65 prefer 2-leg micro pairs; for Book 2 accept +EV single unless extreme draw wave
-    const highDrawHomeSingle =
-      drawPctRecent >= 32 && (c.marketKey === "home" || c.marketKey === "away");
     const singleOk =
-      !highDrawHomeSingle &&
-      (targetOdds <= 1.65 ? c.prob >= 0.68 : targetOdds <= 2.3 ? c.edge > 0 || c.prob >= 0.49 : false);
-    return (
-      c.obj +
-      (targetOdds <= 2.2 ? Math.log(c.prob) * 0.25 : 0) +
-      (c.odds >= targetOdds && singleOk ? 0.14 : 0) +
-      Math.max(0, c.edge) * 0.85
-    );
-  }
-  if (strategy === "edge_band") {
-    // Strictly favor empirically positive edge + verified league/band residuals
-    return logP + c.calResidual * 1.45 + c.edge * 0.95 - (mode === "low" ? 0.032 : 0.025);
-  }
-  if (strategy === "twin_regime") {
-    // Emphasize Full-Odds/TTT twin confirmation + calibration
-    return c.obj + c.twinBoost * 1.15 + c.calResidual * 0.45 + (targetOdds <= 2.2 ? Math.log(c.prob) * 0.2 : 0);
+      targetOdds <= 1.65 ? c.prob >= 0.68 : targetOdds <= 2.3 ? c.prob >= 0.49 : false;
+    return logP - perLegCost + (c.odds >= targetOdds && singleOk ? 0.05 : 0);
   }
   if (strategy === "micro_anchor") {
-    // Ultra-safe high-probability anchors (Home O0.5, Away U1.5, 1H O0.5, Asian/Balanced DC 12, O0.5, U3.5 1.22-1.35)
-    const microLift = c.isMicroAnchor ? 0.095 : c.prob >= 0.78 ? 0.04 : -0.04;
-    return logP + c.calResidual * 0.95 + microLift - 0.03;
+    const microLift = c.isMicroAnchor ? 0.03 : c.prob >= 0.78 ? 0.015 : -0.015;
+    return logP - perLegCost + microLift;
   }
-  // value_combo: compact +EV conviction legs (Home 2.0-2.45, O3.5 2.0-2.45, Away 3.0-3.8, Asian DC12, HT/FT 1/1 & 2/2)
-  const sweetVal =
-    c.odds >= 2.0 && c.odds <= 5.5
-      ? 0.18 + Math.max(0, c.calResidual) * 0.9 + Math.max(0, c.edge) * 0.9
-      : c.odds > 5.5 && c.odds <= 9.0
-        ? 0.04
-        : c.odds > 9.0
-          ? -0.22 - (c.odds - 9.0) * 0.04
-          : c.odds >= 1.3
-            ? 0.05
-            : -0.14;
-  return logP + c.calResidual * 1.15 + c.twinBoost * 0.65 + sweetVal - 0.024;
+  if (strategy === "value_combo") {
+    const shape =
+      c.odds > 9.0 ? -0.1 - (c.odds - 9.0) * 0.02 : c.odds >= 1.3 ? 0 : -0.05;
+    return logP - perLegCost + shape;
+  }
+  // edge_band / twin_regime: plain log-probability.
+  return logP - perLegCost;
 }
 
 function solveWaveWithTier(
@@ -1893,8 +1584,6 @@ function scorePortfolioPlan(
   mode: Book100Mode,
 ): number {
   const legN = Math.max(1, legs.length);
-  const avgCal = state.calResidualSum / legN;
-  const avgTwin = state.twinBoostSum / legN;
   const trueProb = clamp(state.prob, 0.0001, 0.99);
 
   // Strict unbiased evaluation with tight odds discipline (Book 10 strictly capped against >11.8x overshoot)
@@ -1907,8 +1596,6 @@ function scorePortfolioPlan(
     (totalOdds > overshootBase ? Math.log(totalOdds / overshootBase) * overshootSlope : 0) +
     (isBook10Score && totalOdds > 11.8 ? Math.log(totalOdds / 11.8) * 3.4 : 0);
   const legVigDrag = legN * (mode === "low" ? 0.022 : 0.03);
-  const calLift = avgCal * 0.55;
-  const twinLift = avgTwin * 0.45;
 
   // Enforce empirically proven min leg structures in Low mode:
   // Book 1.50: 2L+ micro pairs (69%) over fragile 1L@2.05 (50%); Book 5: >=2L; Book 10: >=4L (4-6L tight=12-17% vs 2-3L=6-8%)
@@ -1919,13 +1606,9 @@ function scorePortfolioPlan(
     else if (targetOdds >= 8.5 && targetOdds <= 14 && legN < 4) lowStructPenalty = -0.42;
   }
 
-  if (mode === "big") {
-    const bigLegsCount = legs.filter((l) => (l.odds ?? 1) >= 2.0).length;
-    const bigBoost = targetOdds > 2.3 ? bigLegsCount * 0.06 : 0;
-    return Math.log(trueProb) + calLift + twinLift + bigBoost - legVigDrag - overshootCost;
-  }
-
-  return Math.log(trueProb) + calLift + twinLift - legVigDrag - overshootCost + lowStructPenalty;
+  // Phase 1: portfolio score is log win-probability minus odds-overshoot and
+  // per-leg drag only. Calibration/twin lifts were double-counted signals.
+  return Math.log(trueProb) - legVigDrag - overshootCost + lowStructPenalty;
 }
 
 function solveSingleWave(
@@ -2016,7 +1699,7 @@ function solveSingleWave(
           targetOdds,
           mode,
         );
-        const winProbPct = Math.round(res.state.prob * 10000) / 100;
+        const winProbPct = calibrateSlipWinProbPct(res.state.prob, totalOdds, res.legs.length);
         const marketKeys: string[] = [];
         let curState: DpState | null = res.state;
         while (curState && curState.prev) {
@@ -2172,65 +1855,17 @@ function solveBook10Over35Wave(
     const imp = 1 / odds;
     const estFairImp = clamp(imp / 1.065, 0.03, 0.85);
     const rawProb = clamp((pm.pOver35 ?? imp * 100) / 100, 0.05, 0.88);
-    const anchoredProb = rawProb * 0.72 + estFairImp * 0.28;
+    const anchoredProb = rawProb * 0.65 + estFairImp * 0.35;
 
-    const lg = (m.leagueName || "").toLowerCase();
-    const baseRes = cal?.byMarket.over35?.residual ?? PRIOR_MARKET_RESIDUALS.over35 ?? -0.035;
-    const bandStat = cal?.byOddsBandMarket?.[`over35|${getOddsBucket(odds)}`];
-    const lmStat = cal?.byLeagueMarket[`${m.leagueName}|over35`];
-    const leagueRes = cal?.byLeague[m.leagueName]?.residual ?? 0;
-    let marketRes = baseRes;
-    if (bandStat && bandStat.n >= 10) marketRes = bandStat.residual * 0.6 + baseRes * 0.4;
-    else if (lmStat && lmStat.n >= 10) marketRes = lmStat.residual * 0.7 + baseRes * 0.3;
-
-    // Full multi-signal analysis: Twins + RNG Brain + Pre-kickoff steam + League goal tendencies
-    const twins = collectTwinSignals(m);
-    const twinSig = computeTwinMatchScore("over35", undefined, twins, pm);
-    const rngSig = computeRngBrainAdjust("over35", m, opts?.rngBrain, cal);
-    const lineMove = m.marketMoves?.over35 ?? 0;
-    const steamAdj = Math.abs(lineMove) >= 0.015 ? clamp(lineMove * 0.45, -0.04, 0.035) : 0;
-
-    // Expected goals lift from Poisson attack/defense totals (lambdaHome + lambdaAway)
-    const expGoals = (pm.lambdaHome ?? 0) + (pm.lambdaAway ?? 0);
-    const xgBonus = expGoals >= 3.3 ? 0.085 : expGoals >= 2.95 ? 0.045 : expGoals < 2.4 ? -0.065 : 0;
-
-    let leagueGoalBonus = 0;
-    if (provider === "bang") {
-      if (lg.includes("world")) leagueGoalBonus = 0.05;
-      else if (lg.includes("asian") || lg.includes("english")) leagueGoalBonus = 0.025;
-      else if (lg.includes("bundes") || lg.includes("champions")) leagueGoalBonus = -0.045;
-    } else if (provider === "pawa") {
-      if (lg.includes("dutch") || lg.includes("netherland")) leagueGoalBonus = 0.06;
-      else if (lg.includes("german")) leagueGoalBonus = 0.035;
-      else if (lg.includes("portugu") || lg.includes("french")) leagueGoalBonus = 0.02;
-      else if (lg.includes("italian")) leagueGoalBonus = -0.025;
-    }
-
-    // Sweet band preference (short Over 3.5 wins most consistently inside <=3 legs)
-    const bandBonus =
-      odds >= 1.95 && odds <= 2.65
-        ? 0.075
-        : odds > 2.65 && odds <= 3.3
-          ? 0.02
-          : odds > 3.85
-            ? -0.08
-            : 0;
-
-    const pCal = clamp(
-      anchoredProb + clamp(marketRes * 0.4 + leagueRes * 0.2, -0.06, 0.06) + twinSig.probBoost + rngSig.probAdj,
-      0.06,
-      0.85,
-    );
+    // Phase 1: single heavily-shrunk market residual only. League, band,
+    // twin, RNG, steam, xG and sweet-band bonuses were in-sample noise
+    // stacked on a probability that already contains those signals.
+    const calStat = cal?.byMarket.over35;
+    const marketRes =
+      calStat && calStat.n >= 50 ? clamp(calStat.residual, -0.025, 0.025) : 0;
+    const pCal = clamp(anchoredProb + marketRes, 0.06, 0.85);
     const edge = pCal - imp;
-    const score =
-      Math.log(pCal) +
-      clamp(edge, -0.1, 0.14) * 1.15 +
-      xgBonus +
-      leagueGoalBonus +
-      bandBonus +
-      twinSig.objBoost +
-      rngSig.objAdj +
-      steamAdj;
+    const score = Math.log(pCal) - 0.015;
 
     const startTimeIso = m.matchStartIso || m.roundStartIso;
     cands.push({
@@ -2251,7 +1886,7 @@ function solveBook10Over35Wave(
       edge,
       score,
       calRes: marketRes,
-      twinBoost: twinSig.objBoost,
+      twinBoost: 0,
     });
   }
 
@@ -2292,7 +1927,7 @@ function solveBook10Over35Wave(
 
   if (!best) return null;
   const chosen = best as { legs: O35Cand[]; totalOdds: number; prob: number; obj: number };
-  const winProbPct = Math.round(chosen.prob * 10000) / 100;
+  const winProbPct = calibrateSlipWinProbPct(chosen.prob, chosen.totalOdds, chosen.legs.length);
   const marketKeys = chosen.legs.map(() => "over35");
   const roundQuality = evaluateRoundQuality({
     legsCount: chosen.legs.length,

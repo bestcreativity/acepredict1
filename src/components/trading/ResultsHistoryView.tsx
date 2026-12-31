@@ -2349,8 +2349,12 @@ export function ResultsHistoryView({
                       {activeBook100Round.wasBooked
                         ? `Booked${activeBook100Round.bookingCode ? ` · ${activeBook100Round.bookingCode}` : ""}`
                         : activeBook100Round.source === "model"
-                          ? "Walk-Forward Model (Offline)"
-                          : "Auto-Tracked (Not Booked)"}
+                          ? "Backtest · model odds (not live)"
+                          : activeBook100Round.source === "archived"
+                            ? "Backtest · archived odds (not live)"
+                            : activeBook100Round.source === "live"
+                              ? "Live prediction (not booked)"
+                              : "Auto-Tracked (Not Booked)"}
                     </span>
                   </div>
                 </div>

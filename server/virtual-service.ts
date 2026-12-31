@@ -74,7 +74,7 @@ const HISTORY_FILE = "virtual-history.json";
 const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
-const PAWA_BOOK_ALGO_VERSION = 20;
+const PAWA_BOOK_ALGO_VERSION = 21; // Phase 1 calibrated probabilities (2026-12-31)
 const MAX_PAWA_BOOK100_ROUNDS = 160;
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
@@ -6543,11 +6543,35 @@ export async function scanBetPawaVirtualDesk(options?: {
         ? actual.find((s) => s.id === primaryRound!.seasonId) ?? activeSeason
         : activeSeason;
 
-    const pawaCalInput: SettledCalibrationMatchInput[] = [];
+    // Phase 1 (2026-12-31): calibrate from every settled odds snapshot, not
+    // only the matches still present in the trimmed history file. The odds
+    // archive embeds settled scores (2,112 in the committed data), but the
+    // old code joined odds only to current history (~3 rounds), so betPawa
+    // calibration rested on a tiny, noisy sample.
+    const pawaCalById = new Map<string, SettledCalibrationMatchInput>();
+    for (const snap of Object.values(oddsArchive)) {
+      if (!snap?.odds1X2 || !snap.settled) continue;
+      pawaCalById.set(snap.id, {
+        leagueName: snap.leagueName,
+        ftHome: snap.settled.ftHome,
+        ftAway: snap.settled.ftAway,
+        htHome: snap.settled.htHome,
+        htAway: snap.settled.htAway,
+        estimateStartTime: Date.parse(snap.settled.startTimeIso) || snap.capturedAtMs || 0,
+        capturedAtIso: snap.settled.startTimeIso,
+        preOdds1X2: snap.odds1X2,
+        preOddsDc: snap.dc ?? null,
+        preOddsO15: snap.o15 ? { over: snap.o15.over, under: snap.o15.under } : null,
+        preOddsO25: snap.o25 ? { over: snap.o25.over, under: snap.o25.under } : null,
+        preOddsO35: snap.o35 ? { over: snap.o35.over, under: snap.o35.under } : null,
+        preOddsBtts: snap.btts ? { yes: snap.btts.yes, no: snap.btts.no } : null,
+        preOddsHtFt: snap.htFt ?? null,
+      });
+    }
     for (const m of analytics.sortedMatches) {
       const snap = oddsArchive[m.id];
       if (!snap?.odds1X2) continue;
-      pawaCalInput.push({
+      pawaCalById.set(m.id, {
         leagueName: m.leagueName,
         ftHome: m.ftHome,
         ftAway: m.ftAway,
@@ -6561,8 +6585,10 @@ export async function scanBetPawaVirtualDesk(options?: {
         preOddsO25: snap.o25 ? { over: snap.o25.over, under: snap.o25.under } : null,
         preOddsO35: snap.o35 ? { over: snap.o35.over, under: snap.o35.under } : null,
         preOddsBtts: snap.btts ? { yes: snap.btts.yes, no: snap.btts.no } : null,
+        preOddsHtFt: snap.htFt ?? null,
       });
     }
+    const pawaCalInput = [...pawaCalById.values()];
     const bookCalibration = buildBookCalibrationProfile(pawaCalInput, []);
     const book100Rounds = buildPawaBook100History(
       analytics.sortedMatches,
