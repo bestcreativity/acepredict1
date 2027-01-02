@@ -2858,11 +2858,12 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
     upcomingMatches,
     upcomingRounds,
     allUpcomingCount: upcomingRaw.length,
-    settledMatches: settledWithModels,
+    settledMatches: settledWithModels.slice(0, 250),
     preMatchPatterns: buildSpvPatterns(uniqueSettled),
     rngBrain,
     bookCalibration,
-    book100Rounds,
+    // Payload slimming: recent rounds only (full record stays server-side).
+    book100Rounds: book100Rounds.slice(0, 340),
     // Phase 2: scoreboard over the full stored record (not just the
     // settled rounds shown in the history list), live vs backtest split.
     book100Scoreboard: buildBook100Scoreboard(
