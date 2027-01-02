@@ -666,16 +666,7 @@ export function tryPlacePaperTrade(
     };
   }
 
-  // Background selectivity: weak slips (predicted win chance far below
-  // break-even) lost about 22% ROI in walk-forward backtest vs about 2%
-  // for strong/fair. Autobook waits for a better wave instead.
-  if (!opts.forceIgnoreEnabled && plan.playRating === "weak") {
-    return {
-      nextState: state,
-      placed: null,
-      skippedReason: "Waiting for a stronger wave.",
-    };
-  }
+  // No skipping (2027-01-01): every wave is booked, weak or strong.
 
   let canonicalRoundId = plan.roundId;
   let canonicalRoundName = plan.roundName;

@@ -632,7 +632,8 @@ export function ResultsHistoryView({
   const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(10);
   const [bookHistO35, setBookHistO35] = useState(false);
   const [bookHistCollapseOpen, setBookHistCollapseOpen] = useState(false);
-  const [lastSeasonOpen, setLastSeasonOpen] = useState(false);
+  const [lastSeasonOpen, setLastSeasonOpen] = useState(true);
+  const [lastSeasonIdx, setLastSeasonIdx] = useState(0);
   const [lastSeasonMode, setLastSeasonMode] = useState<Book100Mode>("low");
   const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(10);
   const [lastSeasonO35, setLastSeasonO35] = useState(false);
@@ -951,6 +952,18 @@ export function ResultsHistoryView({
 
     const rawRounds = book100Rounds ?? [];
     let catalog = lastSeasonMatchdays ?? [];
+    // Five last seasons: group catalog by season, newest first.
+    const seasonGroups = new Map<string, VirtualResultsMatchdaySummary[]>();
+    for (const d of catalog) {
+      const arr = seasonGroups.get(d.seasonId || "") ?? [];
+      arr.push(d);
+      seasonGroups.set(d.seasonId || "", arr);
+    }
+    const seasonIdsOrdered = [...seasonGroups.keys()];
+    if (seasonIdsOrdered.length > 1) {
+      const chosen = seasonIdsOrdered[Math.min(lastSeasonIdx, seasonIdsOrdered.length - 1)];
+      catalog = seasonGroups.get(chosen) ?? catalog;
+    }
     let seasonId = catalog[0]?.seasonId || "";
     let isKoCycle = false;
 
@@ -1042,7 +1055,7 @@ export function ResultsHistoryView({
       }
       catalog = [...waveMap.values()]
         .sort((a, b) => b.ts - a.ts)
-        .slice(0, 34)
+        .slice(lastSeasonIdx * 34, lastSeasonIdx * 34 + 34)
         .map((e) => e.summary);
     }
 
@@ -1109,7 +1122,7 @@ export function ResultsHistoryView({
       statsO35,
       activeRoundsByMd,
     };
-  }, [isRemoteCatalog, matchdayCatalog, lastSeasonMatchdays, book100Rounds, lastSeasonMode, lastSeasonTarget, lastSeasonO35, matchdayOptions, matches]);
+  }, [isRemoteCatalog, matchdayCatalog, lastSeasonMatchdays, book100Rounds, lastSeasonMode, lastSeasonTarget, lastSeasonO35, lastSeasonIdx, matchdayOptions, matches]);
 
   const hasLastSeason = lastSeasonInfo.catalog.length > 0;
   const activeLastSeasonStats = lastSeasonO35
@@ -1383,6 +1396,7 @@ export function ResultsHistoryView({
   const [open, setOpen] = useState(false);
 
   return (
+    <>
     <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
       <button
         type="button"
@@ -1500,38 +1514,6 @@ export function ResultsHistoryView({
                       ({filteredBook100Rounds.length})
                     </span>
                     {bookHistCollapseOpen ? (
-                      <ChevronUp className="size-3.5" />
-                    ) : (
-                      <ChevronDown className="size-3.5" />
-                    )}
-                  </button>
-                ) : null}
-
-                {hasLastSeason ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !lastSeasonOpen;
-                      setLastSeasonOpen(next);
-                      if (next) {
-                        setBookHistCollapseOpen(false);
-                        setMatchdayOpen(false);
-                        setMarketsOpen(false);
-                      }
-                    }}
-                    aria-expanded={lastSeasonOpen}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
-                      lastSeasonOpen
-                        ? "border-[#F0B90B] bg-[#F0B90B] text-[#0B0E11]"
-                        : "border-[#F0B90B]/45 bg-[#0B0E11] text-[#F0B90B] hover:border-[#F0B90B]/80 hover:bg-[#F0B90B]/10"
-                    }`}
-                  >
-                    <History className="size-3.5" />
-                    <span>Last Season</span>
-                    <span className="font-mono text-[10px] opacity-80">
-                      ({lastSeasonInfo.catalog.length})
-                    </span>
-                    {lastSeasonOpen ? (
                       <ChevronUp className="size-3.5" />
                     ) : (
                       <ChevronDown className="size-3.5" />
@@ -1981,276 +1963,6 @@ export function ResultsHistoryView({
         </div>
       ) : null}
 
-      {hasLastSeason && lastSeasonOpen ? (
-        <div className="mt-2.5 space-y-3 rounded-xl border border-[#F0B90B]/40 bg-[#0B0E11] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <History className="size-3.5 text-[#F0B90B]" />
-              <span className="text-xs font-bold text-[#EAECEF]">
-                Last Season {lastSeasonInfo.seasonId ? `· S${lastSeasonInfo.seasonId}` : ""}
-              </span>
-              <span className="font-mono text-[10px] text-[#848E9C]">
-                ({lastSeasonInfo.catalog.length} {lastSeasonInfo.isKoCycle ? "rounds" : "matchdays"})
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLastSeasonO35(false);
-                    setLastSeasonMode("low");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !lastSeasonO35 && lastSeasonMode === "low"
-                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Small Odd
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLastSeasonO35(false);
-                    setLastSeasonMode("big");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !lastSeasonO35 && lastSeasonMode === "big"
-                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Big Odd
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLastSeasonOpen(false)}
-                className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
-            {lastSeasonTargetsOrdered.map((tgt) => {
-              const st = lastSeasonInfo.statsByTarget[tgt];
-              const settled = st.won + st.lost;
-              const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
-              const active = !lastSeasonO35 && lastSeasonTarget === tgt;
-              return (
-                <Fragment key={tgt}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLastSeasonO35(false);
-                      setLastSeasonTarget(tgt);
-                      setLastSeasonSelectedMd("");
-                    }}
-                    className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                      active
-                        ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
-                        : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span className="text-xs font-bold text-[#F0B90B]">
-                        {formatBookTargetLabel(tgt)}
-                      </span>
-                      <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
-                        {st.won}/{settled}
-                      </span>
-                    </div>
-                    <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                      {winPct}% · {st.count}r
-                    </span>
-                  </button>
-                  {tgt === 10 ? (() => {
-                    const oSt = lastSeasonInfo.statsO35;
-                    const oSettled = oSt.won + oSt.lost;
-                    const oPct = oSettled > 0 ? ((oSt.won / oSettled) * 100).toFixed(1) : "0.0";
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLastSeasonO35(true);
-                          setLastSeasonTarget(10);
-                          setLastSeasonSelectedMd("");
-                        }}
-                        className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
-                          lastSeasonO35
-                            ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
-                            : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
-                        }`}
-                      >
-                        <div className="flex w-full items-center justify-between gap-1">
-                          <span className="flex flex-col leading-none">
-                            <span className="text-xs font-bold text-[#0ECB81]">10</span>
-                            <span className="mt-0.5 text-[9px] font-medium tracking-wide opacity-80">over 3.5</span>
-                          </span>
-                          <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
-                            {oSt.won}/{oSettled}
-                          </span>
-                        </div>
-                        <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
-                          {oPct}% · {oSt.count}r
-                        </span>
-                      </button>
-                    );
-                  })() : null}
-                </Fragment>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                {lastSeasonO35 ? "10 (over 3.5)" : formatBookTargetLabel(lastSeasonTarget)} Slips Won
-              </div>
-              <div className="font-mono text-sm font-bold text-[#0ECB81]">
-                {activeLastSeasonStats.won}{" "}
-                <span className="text-[11px] font-normal text-[#848E9C]">
-                  / {activeLastSeasonStats.won + activeLastSeasonStats.lost}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Win Rate</div>
-              <div className="font-mono text-sm font-bold text-[#F0B90B]">
-                {activeLastSeasonStats.won + activeLastSeasonStats.lost > 0
-                  ? `${((activeLastSeasonStats.won / (activeLastSeasonStats.won + activeLastSeasonStats.lost)) * 100).toFixed(1)}%`
-                  : "0.0%"}
-              </div>
-            </div>
-            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Leg Hit Rate</div>
-              <div className="font-mono text-sm font-bold text-[#EAECEF]">
-                {activeLastSeasonStats.totalLegs > 0
-                  ? `${((activeLastSeasonStats.hitLegs / activeLastSeasonStats.totalLegs) * 100).toFixed(1)}%`
-                  : "0.0%"}{" "}
-                <span className="text-[10.5px] font-normal text-[#848E9C]">
-                  ({activeLastSeasonStats.hitLegs}/{activeLastSeasonStats.totalLegs})
-                </span>
-              </div>
-            </div>
-            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
-              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
-                {lastSeasonInfo.isKoCycle ? "Rounds" : "Matchdays"}
-              </div>
-              <div className="font-mono text-sm font-bold text-[#38BDF8]">
-                {lastSeasonInfo.catalog.length}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid max-h-60 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-5 lg:grid-cols-7">
-            {lastSeasonInfo.catalog.map((md) => {
-              const slip = lastSeasonInfo.activeRoundsByMd.get(md.key);
-              const active = lastSeasonSelectedMd === md.key;
-              return (
-                <button
-                  key={md.key}
-                  type="button"
-                  onClick={() =>
-                    setLastSeasonSelectedMd((prev) => (prev === md.key ? "" : md.key))
-                  }
-                  className={`flex cursor-pointer flex-col items-center justify-center rounded-md border px-2 py-1.5 font-mono transition-colors ${
-                    active
-                      ? "border-[#F0B90B] bg-[#F0B90B]/20 text-[#F0B90B]"
-                      : slip?.status === "won"
-                        ? "border-[#0ECB81]/50 bg-[#0ECB81]/10 text-[#0ECB81] hover:bg-[#0ECB81]/20"
-                        : slip?.status === "lost"
-                          ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D] hover:bg-[#F6465D]/20"
-                          : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/50"
-                  }`}
-                >
-                  <span className="text-[11px] font-bold tabular-nums">{md.label}</span>
-                  <span className="text-[9.5px] opacity-90">
-                    {slip
-                      ? slip.status === "won"
-                        ? `WIN @${slip.totalOdds.toFixed(1)}`
-                        : slip.status === "lost"
-                          ? `${slip.hitsCount}/${slip.totalLegsCount}`
-                          : "WAIT"
-                      : `${md.count}m`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {activeLastSeasonSlip ? (
-            <div className="space-y-2 rounded-lg border border-[#2B3139] bg-[#161A1E] p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-1.5 font-mono text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-bold text-[#EAECEF]">
-                    {lastSeasonInfo.isKoCycle
-                      ? `KO ${activeLastSeasonSlip.roundName}`
-                      : `MD ${activeLastSeasonSlip.roundName}`}
-                  </span>
-                  <span className="font-bold text-[#F0B90B]">
-                    @{activeLastSeasonSlip.totalOdds.toFixed(2)}
-                  </span>
-                  <span className="text-[10.5px] text-[#848E9C]">
-                    {activeLastSeasonSlip.mode === "big" ? "Big Odd" : "Small Odd"}
-                  </span>
-                </div>
-                <span
-                  className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
-                    activeLastSeasonSlip.status === "won"
-                      ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
-                      : activeLastSeasonSlip.status === "lost"
-                        ? "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
-                        : "border-[#2B3139] text-[#848E9C]"
-                  }`}
-                >
-                  {activeLastSeasonSlip.status === "won"
-                    ? "WON"
-                    : activeLastSeasonSlip.status === "lost"
-                      ? `LOST (${activeLastSeasonSlip.hitsCount}/${activeLastSeasonSlip.totalLegsCount})`
-                      : "PENDING"}
-                </span>
-              </div>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {activeLastSeasonSlip.legs.map((leg, idx) => {
-                  return (
-                    <div
-                      key={`${leg.matchId}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded border border-[#2B3139] bg-[#0B0E11] px-2.5 py-1.5 text-[11px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate">
-                          <span className="font-semibold text-[#EAECEF]">{leg.label}</span>
-                          <span className="ml-1.5 text-[#848E9C]">{leg.fixture}</span>
-                          {leg.ftHome !== undefined && leg.ftAway !== undefined ? (
-                            <span className="ml-1.5 font-mono text-[10px] text-[#F0B90B]">
-                              ({leg.ftHome}-{leg.ftAway})
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
-                          leg.status === "hit"
-                            ? "border-[#0ECB81]/40 bg-[#0ECB81]/10 text-[#0ECB81]"
-                            : leg.status === "miss"
-                              ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D]"
-                              : "border-[#2B3139] text-[#848E9C]"
-                        }`}
-                      >
-                        {leg.status === "hit" ? "HIT" : leg.status === "miss" ? "MISS" : "WAIT"}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
 
       {showRngBrain && rngBrain ? (
         <div className="mt-4">
@@ -3055,5 +2767,286 @@ export function ResultsHistoryView({
         </>
       ) : null}
     </section>
+    <section className="mt-4">
+      {hasLastSeason ? (
+        <div className="mt-2.5 space-y-3 rounded-xl border border-[#F0B90B]/40 bg-[#0B0E11] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <History className="size-3.5 text-[#F0B90B]" />
+              <span className="text-xs font-bold text-[#EAECEF]">
+                Last Seasons {lastSeasonInfo.seasonId ? `· S${lastSeasonInfo.seasonId}` : ""}
+              </span>
+              <span className="font-mono text-[10px] text-[#848E9C]">
+                ({lastSeasonInfo.catalog.length} {lastSeasonInfo.isKoCycle ? "rounds" : "matchdays"})
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <button key={i} type="button" onClick={() => { setLastSeasonIdx(i); setLastSeasonSelectedMd(""); }}
+                    className={`cursor-pointer rounded-md px-2 py-1 text-[11px] font-bold ${lastSeasonIdx === i ? "bg-[#F0B90B] text-[#0B0E11]" : "text-[#848E9C] hover:text-[#EAECEF]"}`}>
+                    {i + 1}
+                  </button>
+                ))}
+              </div>
+              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLastSeasonO35(false);
+                    setLastSeasonMode("low");
+                  }}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    !lastSeasonO35 && lastSeasonMode === "low"
+                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Small Odd
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLastSeasonO35(false);
+                    setLastSeasonMode("big");
+                  }}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    !lastSeasonO35 && lastSeasonMode === "big"
+                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
+                      : "text-[#848E9C] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  Big Odd
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastSeasonOpen(false)}
+                className="cursor-pointer text-[11px] text-[#848E9C] hover:text-[#EAECEF]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-8">
+            {lastSeasonTargetsOrdered.map((tgt) => {
+              const st = lastSeasonInfo.statsByTarget[tgt];
+              const settled = st.won + st.lost;
+              const winPct = settled > 0 ? ((st.won / settled) * 100).toFixed(1) : "0.0";
+              const active = !lastSeasonO35 && lastSeasonTarget === tgt;
+              return (
+                <Fragment key={tgt}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLastSeasonO35(false);
+                      setLastSeasonTarget(tgt);
+                      setLastSeasonSelectedMd("");
+                    }}
+                    className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      active
+                        ? "border-[#F0B90B] bg-[#F0B90B]/15 text-[#EAECEF]"
+                        : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/60 hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span className="text-xs font-bold text-[#F0B90B]">
+                        {formatBookTargetLabel(tgt)}
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-[#0ECB81]">
+                        {st.won}/{settled}
+                      </span>
+                    </div>
+                    <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                      {winPct}% · {st.count}r
+                    </span>
+                  </button>
+                  {tgt === 10 ? (() => {
+                    const oSt = lastSeasonInfo.statsO35;
+                    const oSettled = oSt.won + oSt.lost;
+                    const oPct = oSettled > 0 ? ((oSt.won / oSettled) * 100).toFixed(1) : "0.0";
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLastSeasonO35(true);
+                          setLastSeasonTarget(10);
+                          setLastSeasonSelectedMd("");
+                        }}
+                        className={`flex cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                          lastSeasonO35
+                            ? "border-[#0ECB81] bg-[#0ECB81]/15 text-[#EAECEF]"
+                            : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#0ECB81]/60 hover:text-[#EAECEF]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1">
+                          <span className="flex flex-col leading-none">
+                            <span className="text-xs font-bold text-[#0ECB81]">10</span>
+                            <span className="mt-0.5 text-[9px] font-medium tracking-wide opacity-80">over 3.5</span>
+                          </span>
+                          <span className="font-mono text-[10px] font-bold text-[#F0B90B]">
+                            {oSt.won}/{oSettled}
+                          </span>
+                        </div>
+                        <span className="mt-0.5 font-mono text-[10px] text-[#848E9C]">
+                          {oPct}% · {oSt.count}r
+                        </span>
+                      </button>
+                    );
+                  })() : null}
+                </Fragment>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                {lastSeasonO35 ? "10 (over 3.5)" : formatBookTargetLabel(lastSeasonTarget)} Slips Won
+              </div>
+              <div className="font-mono text-sm font-bold text-[#0ECB81]">
+                {activeLastSeasonStats.won}{" "}
+                <span className="text-[11px] font-normal text-[#848E9C]">
+                  / {activeLastSeasonStats.won + activeLastSeasonStats.lost}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Win Rate</div>
+              <div className="font-mono text-sm font-bold text-[#F0B90B]">
+                {activeLastSeasonStats.won + activeLastSeasonStats.lost > 0
+                  ? `${((activeLastSeasonStats.won / (activeLastSeasonStats.won + activeLastSeasonStats.lost)) * 100).toFixed(1)}%`
+                  : "0.0%"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">Leg Hit Rate</div>
+              <div className="font-mono text-sm font-bold text-[#EAECEF]">
+                {activeLastSeasonStats.totalLegs > 0
+                  ? `${((activeLastSeasonStats.hitLegs / activeLastSeasonStats.totalLegs) * 100).toFixed(1)}%`
+                  : "0.0%"}{" "}
+                <span className="text-[10.5px] font-normal text-[#848E9C]">
+                  ({activeLastSeasonStats.hitLegs}/{activeLastSeasonStats.totalLegs})
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-[#2B3139] bg-[#161A1E] px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-[#848E9C]">
+                {lastSeasonInfo.isKoCycle ? "Rounds" : "Matchdays"}
+              </div>
+              <div className="font-mono text-sm font-bold text-[#38BDF8]">
+                {lastSeasonInfo.catalog.length}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid max-h-60 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-5 lg:grid-cols-7">
+            {lastSeasonInfo.catalog.map((md) => {
+              const slip = lastSeasonInfo.activeRoundsByMd.get(md.key);
+              const active = lastSeasonSelectedMd === md.key;
+              return (
+                <button
+                  key={md.key}
+                  type="button"
+                  onClick={() =>
+                    setLastSeasonSelectedMd((prev) => (prev === md.key ? "" : md.key))
+                  }
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-md border px-2 py-1.5 font-mono transition-colors ${
+                    active
+                      ? "border-[#F0B90B] bg-[#F0B90B]/20 text-[#F0B90B]"
+                      : slip?.status === "won"
+                        ? "border-[#0ECB81]/50 bg-[#0ECB81]/10 text-[#0ECB81] hover:bg-[#0ECB81]/20"
+                        : slip?.status === "lost"
+                          ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D] hover:bg-[#F6465D]/20"
+                          : "border-[#2B3139] bg-[#161A1E] text-[#848E9C] hover:border-[#F0B90B]/50"
+                  }`}
+                >
+                  <span className="text-[11px] font-bold tabular-nums">{md.label}</span>
+                  <span className="text-[9.5px] opacity-90">
+                    {slip
+                      ? slip.status === "won"
+                        ? `WIN @${slip.totalOdds.toFixed(1)}`
+                        : slip.status === "lost"
+                          ? `${slip.hitsCount}/${slip.totalLegsCount}`
+                          : "WAIT"
+                      : `${md.count}m`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeLastSeasonSlip ? (
+            <div className="space-y-2 rounded-lg border border-[#2B3139] bg-[#161A1E] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-1.5 font-mono text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-[#EAECEF]">
+                    {lastSeasonInfo.isKoCycle
+                      ? `KO ${activeLastSeasonSlip.roundName}`
+                      : `MD ${activeLastSeasonSlip.roundName}`}
+                  </span>
+                  <span className="font-bold text-[#F0B90B]">
+                    @{activeLastSeasonSlip.totalOdds.toFixed(2)}
+                  </span>
+                  <span className="text-[10.5px] text-[#848E9C]">
+                    {activeLastSeasonSlip.mode === "big" ? "Big Odd" : "Small Odd"}
+                  </span>
+                </div>
+                <span
+                  className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    activeLastSeasonSlip.status === "won"
+                      ? "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
+                      : activeLastSeasonSlip.status === "lost"
+                        ? "border-[#F6465D]/50 bg-[#F6465D]/15 text-[#F6465D]"
+                        : "border-[#2B3139] text-[#848E9C]"
+                  }`}
+                >
+                  {activeLastSeasonSlip.status === "won"
+                    ? "WON"
+                    : activeLastSeasonSlip.status === "lost"
+                      ? `LOST (${activeLastSeasonSlip.hitsCount}/${activeLastSeasonSlip.totalLegsCount})`
+                      : "PENDING"}
+                </span>
+              </div>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {activeLastSeasonSlip.legs.map((leg, idx) => {
+                  return (
+                    <div
+                      key={`${leg.matchId}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded border border-[#2B3139] bg-[#0B0E11] px-2.5 py-1.5 text-[11px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate">
+                          <span className="font-semibold text-[#EAECEF]">{leg.label}</span>
+                          <span className="ml-1.5 text-[#848E9C]">{leg.fixture}</span>
+                          {leg.ftHome !== undefined && leg.ftAway !== undefined ? (
+                            <span className="ml-1.5 font-mono text-[10px] text-[#F0B90B]">
+                              ({leg.ftHome}-{leg.ftAway})
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
+                          leg.status === "hit"
+                            ? "border-[#0ECB81]/40 bg-[#0ECB81]/10 text-[#0ECB81]"
+                            : leg.status === "miss"
+                              ? "border-[#F6465D]/40 bg-[#F6465D]/10 text-[#F6465D]"
+                              : "border-[#2B3139] text-[#848E9C]"
+                        }`}
+                      >
+                        {leg.status === "hit" ? "HIT" : leg.status === "miss" ? "MISS" : "WAIT"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+    </>
   );
 }

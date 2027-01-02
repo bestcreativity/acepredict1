@@ -5690,14 +5690,24 @@ function buildPreviousSeasonMatchdayCatalog(
   limit = 60,
 ): VirtualResultsMatchdaySummary[] {
   const currentSeasonId = sortedMatches.find((m) => m.roundName)?.seasonId || "0";
-  const prevSeasonId =
-    sortedMatches.find((m) => m.roundName && (m.seasonId || "0") !== currentSeasonId)?.seasonId || null;
-  if (!prevSeasonId) return [];
+  // Previous five seasons (2027-01-01), newest first.
+  const seasonMaxTs = new Map<string, number>();
+  for (const m of sortedMatches) {
+    if (!m.roundName) continue;
+    const sid = m.seasonId || "0";
+    if (sid === currentSeasonId) continue;
+    const ts = Date.parse(m.startTimeIso) || 0;
+    if (ts > (seasonMaxTs.get(sid) ?? 0)) seasonMaxTs.set(sid, ts);
+  }
+  const prevSeasonIds = new Set(
+    [...seasonMaxTs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([sid]) => sid),
+  );
+  if (prevSeasonIds.size === 0) return [];
   const map = new Map<string, VirtualResultsMatchdaySummary & { maxTs: number }>();
   for (const m of sortedMatches) {
     if (!m.roundName) continue;
     const seasonId = m.seasonId || "0";
-    if (seasonId !== prevSeasonId) continue;
+    if (!prevSeasonIds.has(seasonId)) continue;
     const key = `${seasonId}:${m.roundName}`;
     const ts = Date.parse(m.startTimeIso) || 0;
     const prev = map.get(key);
@@ -6050,7 +6060,7 @@ export function getVirtualResultsHistoryByMatchday(requestedKey?: string): {
     (a, b) => (Date.parse(b.startTimeIso) || 0) - (Date.parse(a.startTimeIso) || 0),
   );
   const matchdays = buildResultsMatchdayCatalog(sortedMatches, 135);
-  const lastSeasonMatchdays = buildPreviousSeasonMatchdayCatalog(sortedMatches, 60);
+  const lastSeasonMatchdays = buildPreviousSeasonMatchdayCatalog(sortedMatches, 300);
   const validKey =
     requestedKey &&
     (matchdays.some((d) => d.key === requestedKey) ||
@@ -6652,7 +6662,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       upcomingMatches,
       comebackRadar,
       resultsMatchdays: buildResultsMatchdayCatalog(analytics.sortedMatches, 135),
-      lastSeasonMatchdays: buildPreviousSeasonMatchdayCatalog(analytics.sortedMatches, 60),
+      lastSeasonMatchdays: buildPreviousSeasonMatchdayCatalog(analytics.sortedMatches, 300),
       recentResults: (() => {
         const topCatalog = buildResultsMatchdayCatalog(analytics.sortedMatches, 3);
         const latestKey = topCatalog[0]?.key ?? "";
@@ -8071,7 +8081,7 @@ function buildPawaBook100History(
 
   const catalog = [
     ...buildResultsMatchdayCatalog(sortedMatches, 135),
-    ...buildPreviousSeasonMatchdayCatalog(sortedMatches, 60),
+    ...buildPreviousSeasonMatchdayCatalog(sortedMatches, 300),
   ];
   const missingQueue: Array<{ key: string; roundName: string; startTs: number; hasArchivedOdds: boolean }> = [];
 
