@@ -6679,7 +6679,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       // 2.17MB of a 2.9MB response and slowed match loading badly.
       book100Rounds: [...book100Rounds]
         .sort((a, b) => (Date.parse(b.startTimeIso) || 0) - (Date.parse(a.startTimeIso) || 0))
-        .slice(0, 340),
+        .slice(0, 720),
       // Phase 2: predicted-vs-actual scoreboard, live vs backtest split.
       book100Scoreboard: buildBook100Scoreboard("pawa", book100Rounds, {
         currentAlgoVersion: PAWA_BOOK_ALGO_VERSION,

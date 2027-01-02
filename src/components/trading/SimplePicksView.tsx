@@ -1123,6 +1123,19 @@ export function SimplePicksView({
     [enableBooking, bookingProvider, applyAutoBookSnapshot],
   );
 
+  // AutoBook runs in the background automatically (2027-01-02): no Play
+  // button. User picks a Book target and clicks Book; autobook keeps
+  // booking every round behind the scenes.
+  const autoBookAutoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!enableBooking || autoBookAutoStartedRef.current) return;
+    if (!autoBookStatus) return;
+    autoBookAutoStartedRef.current = true;
+    if (!autoBookStatus.enabled) {
+      void syncAutoBookConfig(true, activeBookTarget, "low", true);
+    }
+  }, [enableBooking, autoBookStatus, activeBookTarget, syncAutoBookConfig]);
+
   const handleToggleAutoBook = () => {
     if (autoBookBusy) return;
     const nextEnabled = !(autoBookStatus?.enabled ?? false);
@@ -2139,35 +2152,6 @@ export function SimplePicksView({
                         <ChevronUp className="size-3.5" />
                       ) : (
                         <ChevronDown className="size-3.5" />
-                      )}
-                    </button>
-                    <div className="mx-0.5 my-1 w-px bg-[#2B3139]" />
-                    <button
-                      type="button"
-                      onClick={handleToggleAutoBook}
-                      disabled={autoBookBusy}
-                      title={
-                        autoBookStatus?.running
-                          ? `Stop AutoBook (booking ${formatBookTargetLabel(activeBookTarget)} · $Best Slip every round in the backend)`
-                          : `AutoBook ${formatBookTargetLabel(activeBookTarget)} · $Best Slip automatically every round (fetches past info first, works offline)`
-                      }
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
-                        autoBookStatus?.running
-                          ? "bg-[#F6465D]/20 text-[#F6465D] hover:bg-[#F6465D] hover:text-[#0B0E11]"
-                          : "bg-[#0ECB81] text-[#0B0E11] hover:bg-[#25E096]"
-                      }`}
-                    >
-                      {autoBookStatus?.running ? (
-                        <>
-                          <span className="size-1.5 animate-pulse rounded-full bg-current" />
-                          <Square className="size-2.5 fill-current" />
-                          <span>{autoBookStatus.syncing ? "Sync..." : "Stop"}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Play className="size-2.5 fill-current" />
-                          <span>{autoBookBusy ? "Sync..." : "Play"}</span>
-                        </>
                       )}
                     </button>
                   </div>

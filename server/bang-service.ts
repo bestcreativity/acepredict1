@@ -2863,7 +2863,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
     rngBrain,
     bookCalibration,
     // Payload slimming: recent rounds only (full record stays server-side).
-    book100Rounds: book100Rounds.slice(0, 340),
+    book100Rounds: book100Rounds.slice(0, 720),
     // Phase 2: scoreboard over the full stored record (not just the
     // settled rounds shown in the history list), live vs backtest split.
     book100Scoreboard: buildBook100Scoreboard(
