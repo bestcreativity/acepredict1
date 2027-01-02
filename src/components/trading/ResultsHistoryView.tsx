@@ -2028,11 +2028,7 @@ export function ResultsHistoryView({
                           : "border-[#0ECB81]/50 bg-[#0ECB81]/15 text-[#0ECB81]"
                       }`}
                     >
-                      {activeBook100Round.variant === "over35"
-                        ? "Book 10 · over 3.5"
-                        : activeBook100Round.mode === "big"
-                          ? "Big Odd Slip"
-                          : "Low Odd Slip"}
+                      {activeBook100Round.variant === "over35" ? "Book 10 · over 3.5" : "Best Slip"}
                     </span>
                     <span className="text-[11px] text-[#848E9C]">
                       Win est. {activeBook100Round.winProbPct.toFixed(2)}%
@@ -2806,36 +2802,6 @@ export function ResultsHistoryView({
                   </button>
                 ))}
               </div>
-              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLastSeasonO35(false);
-                    setLastSeasonMode("low");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !lastSeasonO35 && lastSeasonMode === "low"
-                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Small Odd
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLastSeasonO35(false);
-                    setLastSeasonMode("big");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !lastSeasonO35 && lastSeasonMode === "big"
-                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Big Odd
-                </button>
-              </div>
               <button
                 type="button"
                 onClick={() => setLastSeasonOpen(false)}
@@ -3007,7 +2973,7 @@ export function ResultsHistoryView({
                     @{activeLastSeasonSlip.totalOdds.toFixed(2)}
                   </span>
                   <span className="text-[10.5px] text-[#848E9C]">
-                    {activeLastSeasonSlip.mode === "big" ? "Big Odd" : "Small Odd"}
+                    Best Slip
                   </span>
                 </div>
                 <span
