@@ -966,6 +966,14 @@ export interface VirtualOddsSnapshot {
 let memoryStore: VirtualHistoryStore | null = null;
 let memoryOddsArchive: Record<string, VirtualOddsSnapshot> | null = null;
 let deskCache: { fetchedAt: number; payload: VirtualDeskResponse } | null = null;
+// Heavy analytics cache: rebuilt only when settled history changes, not on
+// every scan (matches were slow to load, 2027-01-01).
+let analyticsCache: {
+  key: string;
+  analytics: ReturnType<typeof buildAnalytics>;
+  poissonRatings: ReturnType<typeof buildPoissonRatings>;
+  patterns: ReturnType<typeof buildPreMatchPatterns>;
+} | null = null;
 let scanInflight: Promise<VirtualDeskResponse> | null = null;
 
 function loadOddsArchive(): Record<string, VirtualOddsSnapshot> {
@@ -6425,13 +6433,6 @@ export async function scanBetPawaVirtualDesk(options?: {
         return st <= now && now <= en;
       }) ?? actual[0];
 
-    const standings = activeSeason
-      ? await fetchStandings(activeSeason.id)
-      : new Map<string, VirtualStandingRow>();
-
-    const analytics = buildAnalytics(store.matches, standings);
-    analytics.historySummary.availablePastRounds = completedCandidates.length;
-
     // Inspect the next 4 live/upcoming rounds to grab the ones with open markets
     const openCandidates = allActualRounds
       .filter((r) => r.endMs >= now - 60_000)
@@ -6441,12 +6442,31 @@ export async function scanBetPawaVirtualDesk(options?: {
     const upcomingMatches: VirtualUpcomingMatch[] = [];
     let primaryRound: VirtualRoundSummary | null = null;
 
-    const roundResponses = await Promise.all(
-      openCandidates.map(async (r) => ({
-        round: r,
-        events: await fetchRoundEvents(r.id),
-      })),
-    );
+    // Standings + round events in parallel (was sequential).
+    const [standings, roundResponses] = await Promise.all([
+      activeSeason
+        ? fetchStandings(activeSeason.id)
+        : Promise.resolve(new Map<string, VirtualStandingRow>()),
+      Promise.all(
+        openCandidates.map(async (r) => ({
+          round: r,
+          events: await fetchRoundEvents(r.id),
+        })),
+      ),
+    ]);
+
+    const analyticsKey = `${store.matches.length}|${store.matches[0]?.id ?? ""}|${activeSeason?.id ?? ""}`;
+    if (!analyticsCache || analyticsCache.key !== analyticsKey) {
+      const built = buildAnalytics(store.matches, standings);
+      analyticsCache = {
+        key: analyticsKey,
+        analytics: built,
+        poissonRatings: buildPoissonRatings(built.sortedMatches),
+        patterns: buildPreMatchPatterns(built.sortedMatches),
+      };
+    }
+    const analytics = analyticsCache.analytics;
+    analytics.historySummary.availablePastRounds = completedCandidates.length;
 
     for (const { round, events } of roundResponses) {
       const hasMarkets = events.some(
@@ -6490,7 +6510,7 @@ export async function scanBetPawaVirtualDesk(options?: {
       }
     }
 
-    const poissonRatings = buildPoissonRatings(analytics.sortedMatches);
+    const poissonRatings = analyticsCache.poissonRatings;
     for (const m of upcomingMatches) {
       m.poissonModel = computeFixturePoisson(
         poissonRatings,
@@ -6504,7 +6524,7 @@ export async function scanBetPawaVirtualDesk(options?: {
         },
       );
     }
-    const { patterns: preMatchPatterns, attachTraits } = buildPreMatchPatterns(analytics.sortedMatches);
+    const { patterns: preMatchPatterns, attachTraits } = analyticsCache.patterns;
     for (const m of upcomingMatches) {
       m.preMatchTraits = attachTraits(m.leagueId, m.homeTeam, m.awayTeam);
     }
