@@ -1002,7 +1002,7 @@ export function SimplePicksView({
         autoBookHydratedRef.current = true;
         if (normalized.enabled) {
           setActiveBookTarget(normalized.targetOdds);
-          setBook100Mode(normalized.mode);
+          setBook100Mode("low");
         }
       }
 
@@ -1426,7 +1426,7 @@ export function SimplePicksView({
               : plan.roundId;
             const res = await bookPawaLegs(
               plan.legs,
-              `Pawa Lab Book ${minLabel} (${book100Mode === "big" ? "Big Odd" : "Low Odd"})`,
+              `Pawa Lab Book ${minLabel} ($Best Slip)`,
               {
                 roundId: canonicalRoundId,
                 roundName: firstPlanMatch?.roundName || plan.roundName,
@@ -2118,7 +2118,7 @@ export function SimplePicksView({
                         setExtraDrawerOpen(false);
                       }}
                       aria-expanded={bookOddsCollapseOpen}
-                      title="Open Book multipliers (2–100) and Low/Big Odd switcher"
+                      title="Open Book multipliers (2–10)"
                       className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition-colors ${
                         bookOddsCollapseOpen
                           ? "bg-[#0ECB81] text-[#0B0E11]"
@@ -2148,8 +2148,8 @@ export function SimplePicksView({
                       disabled={autoBookBusy}
                       title={
                         autoBookStatus?.running
-                          ? `Stop AutoBook (booking ${formatBookTargetLabel(activeBookTarget)} · ${book100Mode === "big" ? "Big Odd" : "Low Odd"} every round in the backend)`
-                          : `AutoBook ${formatBookTargetLabel(activeBookTarget)} · ${book100Mode === "big" ? "Big Odd" : "Low Odd"} automatically every round (fetches past info first, works offline)`
+                          ? `Stop AutoBook (booking ${formatBookTargetLabel(activeBookTarget)} · $Best Slip every round in the backend)`
+                          : `AutoBook ${formatBookTargetLabel(activeBookTarget)} · $Best Slip automatically every round (fetches past info first, works offline)`
                       }
                       className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-60 ${
                         autoBookStatus?.running
@@ -2187,36 +2187,10 @@ export function SimplePicksView({
                                 : "bg-[#0ECB81]/15 text-[#0ECB81]"
                             }`}
                           >
-                            {book100Mode === "big" ? "Big Odd" : "Low Odd"}
+                            Best Slip
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectBookMode("low")}
-                              className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                                book100Mode === "low"
-                                  ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                                  : "text-[#848E9C] hover:text-[#EAECEF]"
-                              }`}
-                              title="Low Odd: Safe probability legs accumulating across simultaneous matches"
-                            >
-                              Low Odd
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSelectBookMode("big")}
-                              className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                                book100Mode === "big"
-                                  ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
-                                  : "text-[#848E9C] hover:text-[#EAECEF]"
-                              }`}
-                              title="Big Odd: Fewer legs with higher individual odds"
-                            >
-                              Big Odd
-                            </button>
-                          </div>
                           <button
                             type="button"
                             onClick={() => setBookOddsCollapseOpen(false)}

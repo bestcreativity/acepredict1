@@ -1481,7 +1481,7 @@ export function ResultsHistoryView({
                       setMatchdayOpen(false);
                     }}
                     aria-expanded={bookHistCollapseOpen}
-                    title="Open Book multipliers (2–100) and Low/Big Odd switcher"
+                    title="Open Book multipliers (2–10)"
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
                       bookHistCollapseOpen || showBook100Hist
                         ? "border-[#0ECB81] bg-[#0ECB81] text-[#0B0E11]"
@@ -1887,41 +1887,11 @@ export function ResultsHistoryView({
                       : "bg-[#0ECB81]/15 text-[#0ECB81]"
                   }`}
                 >
-                  {book100ViewMode === "big" ? "Big Odd" : "Low Odd"}
+                  Best Slip
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2">
-              <div className="inline-flex items-center rounded-lg border border-[#2B3139] bg-[#161A1E] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBookHistO35(false);
-                    setBook100ViewMode("low");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !bookHistO35 && book100ViewMode === "low"
-                      ? "bg-[#0ECB81] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Low Odd
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBookHistO35(false);
-                    setBook100ViewMode("big");
-                  }}
-                  className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    !bookHistO35 && book100ViewMode === "big"
-                      ? "bg-[#F0B90B] text-[#0B0E11] shadow-xs"
-                      : "text-[#848E9C] hover:text-[#EAECEF]"
-                  }`}
-                >
-                  Big Odd
-                </button>
-              </div>
               <button
                 type="button"
                 onClick={() => setBookHistCollapseOpen(false)}

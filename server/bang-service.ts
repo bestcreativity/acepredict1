@@ -2425,7 +2425,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
 
   // Auto-plan & persist a Book accumulator for every open simultaneous wave (booked or not)
   let book100Dirty = false;
-  const BOOK100_MODES: Book100Mode[] = ["low", "big"];
+  const BOOK100_MODES: Book100Mode[] = ["low"]; // single focused mode (2027-01-01)
   const upcomingByWave = new Map<string, VirtualUpcomingMatch[]>();
   for (const m of upcomingMatches) {
     const arr = upcomingByWave.get(m.roundId) ?? [];
