@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { TradingHeader } from "@/components/layout/TradingHeader";
 import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
+import { RolloverSection } from "@/components/trading/RolloverSection";
 const ResultsHistoryView = lazy(() =>
   import("@/components/trading/ResultsHistoryView").then((m) => ({
     default: m.ResultsHistoryView,
@@ -255,6 +256,7 @@ export function BangLabWorkspace() {
           </div>
         ) : (
           <>
+            <RolloverSection book100Rounds={data?.book100Rounds} providerLabel="bang" />
             <SimplePicksView
             upcomingMatches={filteredUpcoming}
             upcomingRounds={filteredRounds}

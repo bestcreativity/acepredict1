@@ -29,6 +29,7 @@ const Over25HtFtLabPanel = lazy(() =>
   })),
 );
 import { SimplePicksView, VirtualMatchOddsLines } from "@/components/trading/SimplePicksView";
+import { RolloverSection } from "@/components/trading/RolloverSection";
 const ResultsHistoryView = lazy(() =>
   import("@/components/trading/ResultsHistoryView").then((m) => ({
     default: m.ResultsHistoryView,
@@ -703,6 +704,8 @@ export function VirtualDeskWorkspace() {
             {error}
           </div>
         ) : null}
+
+        <RolloverSection book100Rounds={data?.book100Rounds} providerLabel="pawa" />
 
         {/* SIMPLE DEFAULT VIEW (ALL HEAVY STATS & AUTOBOOK RUN QUIETLY IN THE BACKEND) */}
         <SimplePicksView
