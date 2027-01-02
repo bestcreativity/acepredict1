@@ -604,6 +604,7 @@ export function ResultsHistoryView({
   enableExtraMarkets = false,
   bangCalibrated = false,
   hideSecondaryButtons = false,
+  section = "history",
 }: {
   matches: ResultsHistoryItem[];
   patterns?: VirtualPreMatchPattern[];
@@ -621,6 +622,7 @@ export function ResultsHistoryView({
   enableExtraMarkets?: boolean;
   bangCalibrated?: boolean;
   hideSecondaryButtons?: boolean;
+  section?: "history" | "seasons";
 }) {
   const [selectedMarket, setSelectedMarket] = useState<TradingMarketTabId>("1x2");
   const [bestFilter, setBestFilter] = useState<BestPickFilter>("best");
@@ -1397,6 +1399,7 @@ export function ResultsHistoryView({
 
   return (
     <>
+    {section === "history" ? (
     <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
       <button
         type="button"
@@ -2767,7 +2770,13 @@ export function ResultsHistoryView({
         </>
       ) : null}
     </section>
-    <section className="mt-4">
+    ) : null}
+    {section === "seasons" ? (
+    <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
+      <div className="mb-3 flex items-center gap-2">
+        <History className="size-4 text-[#F0B90B]" />
+        <span className="text-sm font-bold text-[#EAECEF]">Past Seasons</span>
+      </div>
       {hasLastSeason ? (
         <div className="mt-2.5 space-y-3 rounded-xl border border-[#F0B90B]/40 bg-[#0B0E11] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
@@ -3047,6 +3056,7 @@ export function ResultsHistoryView({
         </div>
       ) : null}
     </section>
+    ) : null}
     </>
   );
 }

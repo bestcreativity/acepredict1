@@ -476,6 +476,7 @@ export function BangLabWorkspace() {
         ) : null}
 
         {data ? (
+          <>
           <Suspense fallback={null}>
           <ResultsHistoryView
             patterns={data.preMatchPatterns}
@@ -522,7 +523,55 @@ export function BangLabWorkspace() {
               };
             })}
           />
+        </Suspense>
+        <Suspense fallback={null}>
+        <ResultsHistoryView section="seasons"
+            patterns={data.preMatchPatterns}
+            rngBrain={data.rngBrain}
+            upcomingMatches={filteredUpcoming}
+            book100Rounds={data.book100Rounds}
+            book100Scoreboard={data.book100Scoreboard}
+            enableExtraMarkets
+            bangCalibrated
+            hideSecondaryButtons={BOOKING_ONLY_MODE}
+            matches={data.settledMatches.map((m) => {
+              const ts = m.estimateStartTime || Date.parse(m.capturedAtIso) || 0;
+              const waveMs = parseKoStartMs(m.roundId, ts);
+              const matchdayKey = m.roundId || `ko_${waveMs}`;
+              const koClock = Number.isFinite(waveMs) && waveMs > 0 ? formatClockSec(waveMs) : undefined;
+              const kickoffIso =
+                Number.isFinite(ts) && ts > 0 ? new Date(ts).toISOString() : m.capturedAtIso;
+              return {
+                id: m.eventId,
+                regionName: m.leagueName,
+                leagueName: m.leagueName,
+                matchdayKey,
+                roundLabel: koClock ? `KO ${koClock}` : undefined,
+                timestampIso: kickoffIso,
+                homeTeam: m.homeTeam,
+                awayTeam: m.awayTeam,
+                htHome: m.htHome,
+                htAway: m.htAway,
+                ftHome: m.ftHome,
+                ftAway: m.ftAway,
+                htFtCode: m.htFtCode,
+                ftResult: m.ftResult,
+                isComeback: m.isComeback,
+                poissonModel: m.poissonModel,
+                preMatchTraits: m.preMatchTraits,
+                preOdds1X2: m.preOdds1X2,
+                preOddsDc: m.preOddsDc,
+                preOddsO15: m.preOddsO15,
+                preOddsO25: m.preOddsOu25,
+                preOddsO35: m.preOddsO35,
+                preOddsBtts: m.preOddsBtts,
+                fullOddsBest100: m.fullOddsBest100 ?? null,
+                tttPicks: m.tttPicks ?? null,
+              };
+            })}
+          />
           </Suspense>
+          </>
         ) : null}
       </main>
     </div>

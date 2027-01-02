@@ -790,6 +790,65 @@ export function VirtualDeskWorkspace() {
           })()}
         />
         </Suspense>
+        <Suspense fallback={null}>
+        <ResultsHistoryView section="seasons"
+          patterns={data?.preMatchPatterns ?? []}
+          rngBrain={data?.rngBrain}
+          upcomingMatches={data?.upcomingMatches ?? []}
+          book100Rounds={data?.book100Rounds}
+          book100Scoreboard={data?.book100Scoreboard}
+          hideSecondaryButtons={BOOKING_ONLY_MODE}
+          matchdayCatalog={data?.resultsMatchdays}
+          lastSeasonMatchdays={data?.lastSeasonMatchdays}
+          activeMatchdayOverride={
+            selectedHistoryMd && (data?.resultsMatchdays ?? []).some((d) => d.key === selectedHistoryMd)
+              ? selectedHistoryMd
+              : data?.resultsMatchdays?.[0]?.key
+          }
+          onSelectMatchday={(key) => void handleSelectHistoryMatchday(key)}
+          loadingMatchday={loadingHistoryMd}
+          matches={(() => {
+            const latestKey = data?.resultsMatchdays?.[0]?.key ?? "";
+            const activeKey =
+              selectedHistoryMd && (data?.resultsMatchdays ?? []).some((d) => d.key === selectedHistoryMd)
+                ? selectedHistoryMd
+                : latestKey;
+            const source =
+              activeKey && activeKey !== latestKey && historyMdCache[activeKey]
+                ? historyMdCache[activeKey]
+                : (data?.recentResults ?? []);
+            return source.map((m) => ({
+              id: m.id,
+              regionName: m.regionName || m.leagueName,
+              leagueName: m.leagueName,
+              matchdayKey: m.roundName ? `${m.seasonId}:${m.roundName}` : undefined,
+              roundLabel: m.roundName ? `MD ${m.roundName}` : undefined,
+              timestampIso: m.startTimeIso,
+              homeTeam: m.homeTeam,
+              awayTeam: m.awayTeam,
+              htHome: m.htHome,
+              htAway: m.htAway,
+              shHome: m.shHome,
+              shAway: m.shAway,
+              ftHome: m.ftHome,
+              ftAway: m.ftAway,
+              htFtCode: m.htFtCode,
+              ftResult: m.ftResult,
+              isComeback: m.isComeback,
+              poissonModel: m.poissonModel,
+              preMatchTraits: m.preMatchTraits,
+              preOdds1X2: m.preOdds1X2,
+              preOddsDc: m.preOddsDc,
+              preOddsO15: m.preOddsO15,
+              preOddsO25: m.preOddsO25,
+              preOddsO35: m.preOddsO35,
+              preOddsBtts: m.preOddsBtts,
+              fullOddsBest100: m.fullOddsBest100 ?? null,
+              tttPicks: m.tttPicks ?? null,
+            }));
+          })()}
+        />
+        </Suspense>
 
         {/* ONE QUIET TOGGLE FOR FULL LABS, TOOLS & HISTORY */}
         {!BOOKING_ONLY_MODE ? (
