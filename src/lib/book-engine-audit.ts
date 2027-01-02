@@ -86,13 +86,10 @@ export interface BookEngineAuditReport {
   saferSwaps: Array<{ pattern: string; count: number }>;
 }
 
-const ORDERED_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10, 20, 50, 100];
+const ORDERED_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10];
 
 function resolveTarget(r: Book100RoundHistoryItem): BookOddsTarget {
   if (r.targetOdds && ORDERED_TARGETS.includes(r.targetOdds)) return r.targetOdds;
-  if (r.totalOdds >= 100) return 100;
-  if (r.totalOdds >= 50) return 50;
-  if (r.totalOdds >= 20) return 20;
   if (r.totalOdds >= 10) return 10;
   if (r.totalOdds >= 5) return 5;
   if (r.totalOdds >= 4) return 4;

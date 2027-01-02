@@ -85,7 +85,7 @@ const HISTORY_FILE = "virtual-history.json";
 const ODDS_ARCHIVE_FILE = "virtual-odds-archive.json";
 const PAWA_BOOK100_FILE = "pawa-book100-history.json";
 const DESK_SNAPSHOT_FILE = "virtual-desk-snapshot.json";
-const PAWA_BOOK_ALGO_VERSION = 26; // Book 2/3/4/5/10/20/50/100, pure win-prob solver (2026-12-31)
+const PAWA_BOOK_ALGO_VERSION = 27; // Book 2/3/4/5/10 focus (2027-01-01)
 const MAX_PAWA_BOOK100_ROUNDS = 400; // Phase 2: longer live record for the scoreboard
 const PAWA_BOOK100_MODES: Book100Mode[] = ["low", "big"];
 const MAX_STORED_ROUNDS = 135;
@@ -7478,18 +7478,15 @@ function loadPawaBook100Store(): Map<string, SavedPawaBook100Round> {
       for (const r of parsed.rounds ?? []) {
         if (!r?.roundId || !Array.isArray(r.legs)) continue;
         const mode: Book100Mode = r.mode === "big" ? "big" : "low";
-        if ((r.targetOdds as number) === 1.5) continue; // Book 1.5 removed
+        if ((r.targetOdds as number) === 1.5 || (r.targetOdds as number) > 10) continue; // removed targets
         const target: BookOddsTarget =
           r.targetOdds === 2 ||
           r.targetOdds === 3 ||
           r.targetOdds === 4 ||
           r.targetOdds === 5 ||
-          r.targetOdds === 10 ||
-          r.targetOdds === 20 ||
-          r.targetOdds === 50 ||
-          r.targetOdds === 100
+          r.targetOdds === 10
             ? r.targetOdds
-            : 100;
+            : 10;
         const variant = r.variant === "over35" ? ("over35" as const) : undefined;
         const source: SavedPawaBook100Round["source"] =
           r.source === "booked"
@@ -7528,7 +7525,7 @@ function hydratePawaBook100StoreFromKv(map: Map<string, SavedPawaBook100Round>):
     .then((remote) => {
       for (const rec of remote?.rounds ?? []) {
         if (!rec?.roundId || !Array.isArray(rec.legs)) continue;
-        if ((rec.targetOdds as number) === 1.5) continue; // Book 1.5 removed
+        if ((rec.targetOdds as number) === 1.5 || (rec.targetOdds as number) > 10) continue; // removed targets
         const key = makePawaBook100Key(
           rec.roundId,
           rec.mode === "big" ? "big" : "low",
@@ -7548,7 +7545,7 @@ function savePawaBook100Store(map: Map<string, SavedPawaBook100Round>): void {
   try {
     const sorted = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
-      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 17);
+      .slice(0, MAX_PAWA_BOOK100_ROUNDS * 11);
     const payload = { updatedAt: new Date().toISOString(), rounds: sorted };
     writeFileAtomicSync(PAWA_BOOK100_FILE, JSON.stringify(payload));
     if (isRemoteKvConfigured()) {

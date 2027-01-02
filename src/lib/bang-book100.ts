@@ -104,9 +104,10 @@ interface Book100Candidate {
 }
 
 export type Book100Mode = "low" | "big";
-// Book targets (2026-12-31): Book 1.5 removed, Book 3 and Book 4 added.
-export type BookOddsTarget = 2 | 3 | 4 | 5 | 10 | 20 | 50 | 100;
-export const BOOK_ODDS_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10, 20, 50, 100];
+// Book targets: 1.5 removed, 3/4 added (2026-12-31); 20/50/100 removed
+// 2027-01-01 to focus accuracy/speed on winnable targets 2-10.
+export type BookOddsTarget = 2 | 3 | 4 | 5 | 10;
+export const BOOK_ODDS_TARGETS: BookOddsTarget[] = [2, 3, 4, 5, 10];
 
 export function formatBookTargetLabel(target: BookOddsTarget | number): string {
   return String(target);
@@ -120,9 +121,6 @@ export function getBookTargetSolveOdds(target: BookOddsTarget): number {
 
 /** Nearest book target at or below a slip's total odds (legacy fallback). */
 export function resolveBookOddsTarget(totalOdds: number): BookOddsTarget {
-  if (totalOdds >= 100) return 100;
-  if (totalOdds >= 50) return 50;
-  if (totalOdds >= 20) return 20;
   if (totalOdds >= 10) return 10;
   if (totalOdds >= 5) return 5;
   if (totalOdds >= 4) return 4;

@@ -89,7 +89,7 @@ const ODDS_BATCH_SIZE = 12;
 const MAX_SETTLED = 12_000; // training data retention (2026-12-31)
 const MAX_PENDING_SNAPSHOTS = 1_200;
 const MAX_BOOK100_ROUNDS = 400; // Phase 2: longer live record for the scoreboard
-const BOOK_ALGO_VERSION = 24; // Book 2/3/4/5/10/20/50/100, pure win-prob solver (2026-12-31)
+const BOOK_ALGO_VERSION = 25; // Book 2/3/4/5/10 focus (2027-01-01)
 const PENDING_EXPIRE_MS = 60 * 60_000;
 const POLL_MAX_PER_TICK = 36;
 const POLL_BATCH_SIZE = 8;
@@ -347,7 +347,7 @@ interface SavedBook100Round {
 function makeBook100StoreKey(
   roundId: string,
   mode: Book100Mode = "low",
-  targetOdds: BookOddsTarget = 100,
+  targetOdds: BookOddsTarget = 10,
   variant?: "over35",
 ): string {
   return `${roundId}:${mode}:${targetOdds}${variant === "over35" ? ":over35" : ""}`;
@@ -368,7 +368,7 @@ function loadBook100Store(): Map<string, SavedBook100Round> {
         Array.isArray((item as SavedBook100Round).legs)
       ) {
         const rec = item as SavedBook100Round;
-        if ((rec.targetOdds as number) === 1.5) continue; // Book 1.5 removed
+        if ((rec.targetOdds as number) === 1.5 || (rec.targetOdds as number) > 10) continue; // removed targets
         if (!rec.mode) {
           rec.mode = "low";
         }
@@ -400,7 +400,7 @@ function hydrateBook100StoreFromKv(map: Map<string, SavedBook100Round>): void {
       if (!Array.isArray(remote)) return;
       for (const rec of remote) {
         if (!rec?.roundId || !Array.isArray(rec.legs)) continue;
-        if ((rec.targetOdds as number) === 1.5) continue; // Book 1.5 removed
+        if ((rec.targetOdds as number) === 1.5 || (rec.targetOdds as number) > 10) continue; // removed targets
         const key = makeBook100StoreKey(
           rec.roundId,
           rec.mode || "low",
@@ -420,7 +420,7 @@ function saveBook100Store(map: Map<string, SavedBook100Round>): void {
   try {
     const trimmed = [...map.values()]
       .sort((a, b) => (b.startTimeMs || 0) - (a.startTimeMs || 0))
-      .slice(0, MAX_BOOK100_ROUNDS * 17);
+      .slice(0, MAX_BOOK100_ROUNDS * 11);
     map.clear();
     for (const r of trimmed) {
       if (!r.mode) r.mode = "low";
@@ -446,13 +446,13 @@ function findSavedBook100Round(
   matchIds: string[],
   roundStartMs: number,
   mode: Book100Mode = "low",
-  targetOdds: BookOddsTarget = 100,
+  targetOdds: BookOddsTarget = 10,
   variant?: "over35",
 ): SavedBook100Round | null {
   const normVariant = variant === "over35" ? "over35" : undefined;
   const direct = store.get(makeBook100StoreKey(roundId, mode, targetOdds, normVariant));
   if (direct) return direct;
-  if (targetOdds === 100 && !normVariant) {
+  if (targetOdds === 10 && !normVariant) {
     const legacyDirect = store.get(`${roundId}:${mode}`) || store.get(roundId);
     if (
       legacyDirect &&
@@ -503,13 +503,7 @@ function gradeSavedBook100Round(
     mode: rec.mode || "low",
     targetOdds:
       rec.targetOdds ||
-      (rec.totalOdds >= 100
-        ? 100
-        : rec.totalOdds >= 50
-          ? 50
-          : rec.totalOdds >= 20
-            ? 20
-            : rec.totalOdds >= 10
+      (rec.totalOdds >= 10
               ? 10
               : rec.totalOdds >= 5
                 ? 5
@@ -2831,7 +2825,7 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
   book100Rounds.sort(
     (a, b) => (Date.parse(b.startTimeIso) || 0) - (Date.parse(a.startTimeIso) || 0),
   );
-  if (book100Dirty || book100Store.size > MAX_BOOK100_ROUNDS * 17) {
+  if (book100Dirty || book100Store.size > MAX_BOOK100_ROUNDS * 11) {
     saveBook100Store(book100Store);
   }
 
@@ -3227,13 +3221,7 @@ export async function bookBangSelections(
     const bookedMode: Book100Mode = book100Meta?.mode || "low";
     const bookedTarget: BookOddsTarget =
       book100Meta?.targetOdds ||
-      (totalOdds >= 100
-        ? 100
-        : totalOdds >= 50
-          ? 50
-          : totalOdds >= 20
-            ? 20
-            : totalOdds >= 10
+      (totalOdds >= 10
               ? 10
               : totalOdds >= 5
                 ? 5

@@ -19,7 +19,7 @@ function assert(cond: boolean, label: string): void {
 }
 
 assert(
-  JSON.stringify(BOOK_ODDS_TARGETS) === JSON.stringify([2, 3, 4, 5, 10, 20, 50, 100]),
+  JSON.stringify(BOOK_ODDS_TARGETS) === JSON.stringify([2, 3, 4, 5, 10]),
   `targets are 2,3,4,5,10,20,50,100 (${BOOK_ODDS_TARGETS.join(",")})`,
 );
 assert(!(BOOK_ODDS_TARGETS as number[]).includes(1.5), "Book 1.5 removed");

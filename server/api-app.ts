@@ -2429,9 +2429,9 @@ export function createApiApp(): express.Express {
                   : ("low" as const),
               targetOdds: (() => {
                 const n = Number((rawMeta as Record<string, unknown>).targetOdds);
-                return n === 2 || n === 3 || n === 4 || n === 5 || n === 10 || n === 20 || n === 50 || n === 100
-                  ? (n as 2 | 3 | 4 | 5 | 10 | 20 | 50 | 100)
-                  : (100 as const);
+                return n === 2 || n === 3 || n === 4 || n === 5 || n === 10
+                  ? (n as 2 | 3 | 4 | 5 | 10)
+                  : (10 as const);
               })(),
               variant:
                 (rawMeta as Record<string, unknown>).variant === "over35"
@@ -2633,8 +2633,8 @@ export function createApiApp(): express.Express {
                   : ("low" as const),
               targetOdds:
                 typeof rawMeta.targetOdds === "number" &&
-                [2, 5, 10, 20, 50, 100].includes(rawMeta.targetOdds)
-                  ? (rawMeta.targetOdds as 2 | 5 | 10 | 20 | 50 | 100)
+                [2, 3, 4, 5, 10].includes(rawMeta.targetOdds)
+                  ? (rawMeta.targetOdds as 2 | 3 | 4 | 5 | 10)
                   : undefined,
               variant:
                 rawMeta.variant === "over35"

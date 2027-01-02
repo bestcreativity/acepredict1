@@ -939,7 +939,7 @@ export function SimplePicksView({
   const [bookingBusy, setBookingBusy] = useState(false);
   const [book100Busy, setBook100Busy] = useState(false);
   const [book100Mode, setBook100Mode] = useState<Book100Mode>("low");
-  const [activeBookTarget, setActiveBookTarget] = useState<BookOddsTarget>(100);
+  const [activeBookTarget, setActiveBookTarget] = useState<BookOddsTarget>(10);
   const [activeBook10O35, setActiveBook10O35] = useState(false);
   const [book10O35Busy, setBook10O35Busy] = useState(false);
   const [bookOddsCollapseOpen, setBookOddsCollapseOpen] = useState(false);
@@ -1570,7 +1570,7 @@ export function SimplePicksView({
     }
   };
 
-  const handleBook100 = () => handleBookOddsTarget(100);
+  const handleBook100 = () => handleBookOddsTarget(10);
 
   const slipHealth = useMemo(() => {
     const waveSet = new Set<string>();

@@ -629,12 +629,12 @@ export function ResultsHistoryView({
   const [showExtraHist, setShowExtraHist] = useState(false);
   const [showBook100Hist, setShowBook100Hist] = useState(false);
   const [book100ViewMode, setBook100ViewMode] = useState<Book100Mode>("low");
-  const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(100);
+  const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(10);
   const [bookHistO35, setBookHistO35] = useState(false);
   const [bookHistCollapseOpen, setBookHistCollapseOpen] = useState(false);
   const [lastSeasonOpen, setLastSeasonOpen] = useState(false);
   const [lastSeasonMode, setLastSeasonMode] = useState<Book100Mode>("low");
-  const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(100);
+  const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(10);
   const [lastSeasonO35, setLastSeasonO35] = useState(false);
   const [lastSeasonSelectedMd, setLastSeasonSelectedMd] = useState<string>("");
   const [extraHistMarket, setExtraHistMarket] = useState<
@@ -791,13 +791,7 @@ export function ResultsHistoryView({
 
   const resolveRoundTarget = (r: Book100RoundHistoryItem): BookOddsTarget =>
     r.targetOdds ||
-    (r.totalOdds >= 100
-      ? 100
-      : r.totalOdds >= 50
-        ? 50
-        : r.totalOdds >= 20
-          ? 20
-          : r.totalOdds >= 10
+    (r.totalOdds >= 10
             ? 10
             : r.totalOdds >= 5
               ? 5
@@ -830,9 +824,6 @@ export function ResultsHistoryView({
       4: { count: 0, won: 0, lost: 0, booked: 0 },
       5: { count: 0, won: 0, lost: 0, booked: 0 },
       10: { count: 0, won: 0, lost: 0, booked: 0 },
-      20: { count: 0, won: 0, lost: 0, booked: 0 },
-      50: { count: 0, won: 0, lost: 0, booked: 0 },
-      100: { count: 0, won: 0, lost: 0, booked: 0 },
     };
     for (const r of alignedBook100Rounds) {
       if (r.variant === "over35") continue;
@@ -952,7 +943,7 @@ export function ResultsHistoryView({
   }, [filteredBook100Rounds]);
 
   // --- LAST SEASON (previous completed/prior season matchdays + slips) ---
-  const lastSeasonTargetsOrdered: BookOddsTarget[] = [100, 50, 20, 10, 5, 4, 3, 2];
+  const lastSeasonTargetsOrdered: BookOddsTarget[] = [10, 5, 4, 3, 2];
 
   const lastSeasonInfo = useMemo(() => {
     const currentSeasonId =
@@ -1067,9 +1058,6 @@ export function ResultsHistoryView({
       BookOddsTarget,
       { count: number; won: number; lost: number; totalLegs: number; hitLegs: number }
     > = {
-      100: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
-      50: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
-      20: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       10: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       5: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
       4: { count: 0, won: 0, lost: 0, totalLegs: 0, hitLegs: 0 },
