@@ -790,7 +790,7 @@ export function ResultsHistoryView({
   }, [isRemoteCatalog, matches, activeMatchdayKey]);
 
   const resolveRoundTarget = (r: Book100RoundHistoryItem): BookOddsTarget =>
-    r.targetOdds ||
+    (r.targetOdds && r.targetOdds <= 10 ? r.targetOdds : undefined) ||
     (r.totalOdds >= 10
             ? 10
             : r.totalOdds >= 5
@@ -1080,6 +1080,7 @@ export function ResultsHistoryView({
       if ((r.mode || "low") !== lastSeasonMode) continue;
       const t = resolveRoundTarget(r);
       const b = statsByTarget[t];
+      if (!b) continue;
       b.count += 1;
       if (r.status === "won") b.won += 1;
       else if (r.status === "lost") b.lost += 1;
