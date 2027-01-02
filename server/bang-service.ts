@@ -2452,7 +2452,11 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
           !existing ||
           (waveStartMs > nowMs + 15_000 &&
             (existing.algoVersion !== BOOK_ALGO_VERSION ||
-              waveMatches.length > prevMatchCount))
+              waveMatches.length > prevMatchCount ||
+              // Final-odds re-solve: inside 2 min to kickoff, refresh at
+              // most every 25s so slips use closing prices.
+              (waveStartMs - nowMs < 120_000 &&
+                nowMs - (existing.updatedAtMs ?? 0) > 25_000)))
         ) {
           const plan = buildBook100WavePlan(waveMatches, {
             provider: "bang",
@@ -2508,7 +2512,9 @@ async function fetchLiveBangLab(): Promise<BangLabResponse> {
           !existingO35 ||
           (waveStartMs > nowMs + 15_000 &&
             (existingO35.algoVersion !== BOOK_ALGO_VERSION ||
-              waveMatches.length > prevMatchCountO35))
+              waveMatches.length > prevMatchCountO35 ||
+              (waveStartMs - nowMs < 120_000 &&
+                nowMs - (existingO35.updatedAtMs ?? 0) > 25_000)))
         ) {
           const planO35 = buildBook10Over35WavePlan(waveMatches, {
             provider: "bang",

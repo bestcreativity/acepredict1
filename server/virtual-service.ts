@@ -7977,10 +7977,13 @@ function recordPawaLiveBook100Plans(
       const existing = store.get(key);
       if (existing?.wasBooked) continue;
       const prevCount = pawaLiveSolvedWaveCounts.get(key) ?? 0;
+      const finalOddsRefresh =
+        startMs - nowMs < 120_000 && nowMs - (existing?.updatedAtMs ?? 0) > 25_000;
       if (
         existing?.source === "live" &&
         existing.algoVersion === PAWA_BOOK_ALGO_VERSION &&
-        waveMatches.length <= prevCount
+        waveMatches.length <= prevCount &&
+        !finalOddsRefresh
       ) {
         continue;
       }
@@ -8009,7 +8012,8 @@ function recordPawaLiveBook100Plans(
       !(
         existing?.source === "live" &&
         existing.algoVersion === PAWA_BOOK_ALGO_VERSION &&
-        waveMatches.length <= prevCount
+        waveMatches.length <= prevCount &&
+        !(startMs - nowMs < 120_000 && nowMs - (existing?.updatedAtMs ?? 0) > 25_000)
       )
     ) {
       pawaLiveSolvedWaveCounts.set(key, waveMatches.length);
