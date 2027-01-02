@@ -634,7 +634,7 @@ export function ResultsHistoryView({
   const [bookTargetView, setBookTargetView] = useState<BookOddsTarget>(10);
   const [bookHistO35, setBookHistO35] = useState(false);
   const [bookHistCollapseOpen, setBookHistCollapseOpen] = useState(false);
-  const [lastSeasonOpen, setLastSeasonOpen] = useState(true);
+  const [lastSeasonOpen, setLastSeasonOpen] = useState(false);
   const [lastSeasonIdx, setLastSeasonIdx] = useState(0);
   const [lastSeasonMode, setLastSeasonMode] = useState<Book100Mode>("low");
   const [lastSeasonTarget, setLastSeasonTarget] = useState<BookOddsTarget>(10);
@@ -2773,11 +2773,19 @@ export function ResultsHistoryView({
     ) : null}
     {section === "seasons" ? (
     <section className="rounded-xl border border-[#2B3139] bg-[#161A1E] p-4 sm:p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <History className="size-4 text-[#F0B90B]" />
-        <span className="text-sm font-bold text-[#EAECEF]">Past Seasons</span>
-      </div>
-      {hasLastSeason ? (
+      <button
+        type="button"
+        onClick={() => setLastSeasonOpen((v) => !v)}
+        aria-expanded={lastSeasonOpen}
+        className="flex w-full cursor-pointer items-center justify-between gap-3 text-left"
+      >
+        <span className="flex items-center gap-2">
+          <History className="size-4 text-[#F0B90B]" />
+          <span className="text-sm font-bold text-[#EAECEF]">Past Seasons</span>
+        </span>
+        {lastSeasonOpen ? <ChevronUp className="size-4 text-[#848E9C]" /> : <ChevronDown className="size-4 text-[#848E9C]" />}
+      </button>
+      {hasLastSeason && lastSeasonOpen ? (
         <div className="mt-2.5 space-y-3 rounded-xl border border-[#F0B90B]/40 bg-[#0B0E11] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139]/80 pb-2">
             <div className="flex flex-wrap items-center gap-2">
